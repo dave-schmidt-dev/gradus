@@ -5,7 +5,7 @@ description = "Terminal monitor for Codex and Claude usage."
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
-    "certifi>=2026.7.22",
+    "certifi>=2026.10.18",
     "rich>=15.0",
 ]
 

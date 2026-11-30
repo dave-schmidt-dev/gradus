@@ -11,6 +11,10 @@ history from the overnight release train. New releases use
 
 ## [Unreleased]
 
+### Security
+
+- Patched vulnerable dependencies found by the 2026-11-30 OSV scan: certifi 2026.11.20, virtualenv 21.15.14, filelock 4.3.2 on Python 3.11+. filelock stays at 4.1.0 on Python 3.10, because the fix (4.2.1) requires Python 3.11.
+
 Planned as 1.11.0.
 
 ### Added
