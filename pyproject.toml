@@ -3,7 +3,7 @@ name = "gradus"
 version = "0.1.0"
 description = "Terminal monitor for Codex and Claude usage."
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.14"
 dependencies = [
     "certifi>=2026.10.18",
     "rich>=15.0",
