@@ -189,7 +189,7 @@ fi
 staged_settings="$snapshot_root/MacSettingsSnapshotTests"
 for expected in "${expected_files[@]}"; do
   image="$staged_settings/$expected"
-  if [[ ! -f "$image" ]] || ! /usr/bin/file "$image" | grep -Fq 'PNG image data'; then
+  if [[ ! -f "$image" ]] || ! grep -Fq 'PNG image data' < <(/usr/bin/file "$image"); then
     echo "FAIL: expected recorded PNG is missing or invalid: $expected" >&2
     exit 1
   fi

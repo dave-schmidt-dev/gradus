@@ -621,7 +621,7 @@ if grep -q -- '--deep' "$TEST_ROOT/sign.log"; then
   echo "FAIL: the signing pass used --deep" >&2
   exit 1
 fi
-if grep -nE 'codesign[^|]*--deep' "$SIGN_SCRIPT" | grep -qv '^[0-9]*:#'; then
+if grep -qv '^[0-9]*:#' < <(grep -nE 'codesign[^|]*--deep' "$SIGN_SCRIPT"); then
   echo "FAIL: sign-mac-bundle.sh has a --deep code path" >&2
   exit 1
 fi
@@ -668,7 +668,7 @@ if [[ "$entitlement_signs" != "1" ]]; then
   cat "$TEST_ROOT/sign.log" >&2
   exit 1
 fi
-if ! grep -- '--entitlements' "$TEST_ROOT/sign.log" | grep -q 'Gradus.app$'; then
+if ! grep -q 'Gradus.app$' < <(grep -- '--entitlements' "$TEST_ROOT/sign.log"); then
   echo "FAIL: entitlements were applied to something other than the wrapper" >&2
   exit 1
 fi

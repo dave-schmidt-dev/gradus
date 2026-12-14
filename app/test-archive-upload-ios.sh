@@ -708,7 +708,7 @@ grep -Fq -- 'asc_build_upload.py' "$behavior_transport_log" || {
 # Nothing on the upload path may write the private key to disk any more.
 # Assert the absence directly rather than trusting that the code which used
 # to do it is gone: this is the property, not the implementation detail.
-if /usr/bin/find "$behavior_root" -name 'AuthKey_*.p8' -print -quit | grep -q .; then
+if grep -q . < <(/usr/bin/find "$behavior_root" -name 'AuthKey_*.p8' -print -quit); then
   echo "FAIL: upload path wrote App Store Connect key material to disk" >&2
   exit 1
 fi

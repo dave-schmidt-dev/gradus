@@ -151,7 +151,7 @@ file_provider_root() {
   local path
   path="$(cd "$(dirname "$1")" && pwd -P)/$(basename "$1")"
   while [[ "$path" != "/" && -n "$path" ]]; do
-    if "$XATTR_TOOL" "$path" 2>/dev/null | grep -q 'com.apple.file-provider-domain-id'; then
+    if grep -q 'com.apple.file-provider-domain-id' < <("$XATTR_TOOL" "$path" 2>/dev/null); then
       printf '%s\n' "$path"
       return 0
     fi
@@ -227,7 +227,7 @@ list_macho_files() {
   [[ -n "$candidates" ]] || return 0
   # `file` reports `path: description`, so a colon in a path would split the
   # wrong field. No Apple bundle layout uses one; say so loudly if that changes.
-  if printf '%s\n' "$candidates" | grep -q ':'; then
+  if grep -q ':' <<< "$candidates"; then
     echo "FAIL: a bundle path contains a colon, which the Mach-O inventory cannot parse" >&2
     return 1
   fi

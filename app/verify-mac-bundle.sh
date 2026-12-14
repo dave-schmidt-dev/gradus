@@ -266,7 +266,7 @@ list_macho_files() {
   candidates="$(find "$root" -type f ! -type l \
     \( -perm +111 -o -name '*.so' -o -name '*.dylib' -o -name '*.bundle' \) -print)"
   [[ -n "$candidates" ]] || return 0
-  if printf '%s\n' "$candidates" | grep -q ':'; then
+  if grep -q ':' <<< "$candidates"; then
     echo "FAIL: a bundle path contains a colon, which the Mach-O inventory cannot parse" >&2
     return 1
   fi
@@ -359,7 +359,7 @@ while IFS= read -r macho; do
   allowed="$(allowed_entitlements_for "$relative" | LC_ALL=C sort)"
   while IFS= read -r key; do
     [[ -n "$key" ]] || continue
-    if ! printf '%s\n' "$allowed" | grep -Fxq -- "$key"; then
+    if ! grep -Fxq -- "$key" <<< "$allowed"; then
       fail "unexpected entitlement on $relative: $key"
     fi
   done <<< "$entitlements"
@@ -372,7 +372,7 @@ while IFS= read -r macho; do
   # no longer reach CloudKit. Missing keys have to fail as loudly as extra ones.
   if [[ "$relative" == "Contents/MacOS/$BUNDLE_EXECUTABLE" ]]; then
     for key in "${WRAPPER_ENTITLEMENTS[@]}"; do
-      if ! printf '%s\n' "$entitlements" | grep -Fxq -- "$key"; then
+      if ! grep -Fxq -- "$key" <<< "$entitlements"; then
         fail "missing required entitlement on $relative: $key"
       fi
     done

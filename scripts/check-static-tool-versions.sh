@@ -6,8 +6,8 @@ set -euo pipefail
 # observes tool version output; installation and PATH changes are deliberate
 # operator actions outside the hook.
 readonly REQUIRED_SWIFTLINT="0.65.1"
-readonly REQUIRED_SWIFTFORMAT="0.64.7"
-readonly REQUIRED_SHELLCHECK="0.11.0"
+readonly REQUIRED_SWIFTFORMAT="0.64.8"
+readonly REQUIRED_SHELLCHECK="0.12.0"
 
 check_version() {
   local tool="$1" expected="$2" version_args="$3" output actual

@@ -824,7 +824,7 @@ ensure_xcode_env() {
   fi
   validate_macos_version_pin "$PINNED_MACOS_VERSION_PATH" "$active_macos_version" || return 1
 
-  if ! xcrun simctl list runtimes | grep -q "iOS $SIM_OS_VERSION "; then
+  if ! grep -q "iOS $SIM_OS_VERSION " < <(xcrun simctl list runtimes); then
     echo "FAIL: iOS $SIM_OS_VERSION runtime is not installed (pinned simulator OS)" >&2
     return 1
   fi

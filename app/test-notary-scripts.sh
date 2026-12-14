@@ -382,7 +382,7 @@ set -e
   echo "FAIL: monitor exits 130 on TERM, got $monitor_status" >&2
   exit 1
 }
-if find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit | grep -q .; then
+if grep -q . < <(find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit); then
   echo "FAIL: monitor leaked its temporary directory after TERM" >&2
   exit 1
 fi
@@ -470,7 +470,7 @@ set -e
   echo "FAIL: blocked monitor did not exit 130 without releasing the fake request" >&2
   exit 1
 }
-if find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit | grep -q .; then
+if grep -q . < <(find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit); then
   echo "FAIL: blocked monitor leaked its temporary directory" >&2
   exit 1
 fi
@@ -602,7 +602,7 @@ grep -qx "$explicit_id" "$FAKE_RUNTIME/info-ids" || {
   echo "FAIL: explicit monitor ID was not the info query target" >&2
   exit 1
 }
-if find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit | grep -q .; then
+if grep -q . < <(find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit); then
   echo "FAIL: explicit monitor ID leaked its temporary directory" >&2
   exit 1
 fi
@@ -738,7 +738,7 @@ set -e
   echo "FAIL: ledger lock leaked after concurrent recording" >&2
   exit 1
 }
-if find "$(dirname "$ledger")" -maxdepth 1 -name 'notary-submissions.tsv.tmp.*' -print -quit | grep -q .; then
+if grep -q . < <(find "$(dirname "$ledger")" -maxdepth 1 -name 'notary-submissions.tsv.tmp.*' -print -quit); then
   echo "FAIL: atomic ledger update leaked a temporary file" >&2
   exit 1
 fi
@@ -760,7 +760,7 @@ assert_status 64 "missing record artifact exits 64 without a partial ledger"
 echo "  ✓ invalid record leaves no partial state"
 ((tests_run += 1))
 
-if find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit | grep -q .; then
+if grep -q . < <(find "$TEST_ROOT/tmp" -maxdepth 1 -name 'gradus-notary-status.*' -print -quit); then
   echo "FAIL: status command leaked a temporary directory" >&2
   exit 1
 fi
@@ -832,8 +832,8 @@ echo "  ✓ release submission explicitly returns after upload for status handof
   echo "FAIL: accepted release did not reach stapling" >&2
   exit 1
 }
-if find "$TEST_ROOT/release-tmp" -maxdepth 1 \
-  \( -name 'gradus-notary-submit.*' -o -name 'gradus-notary-acceptance.*' \) -print -quit | grep -q .; then
+if grep -q . < <(find "$TEST_ROOT/release-tmp" -maxdepth 1 \
+  \( -name 'gradus-notary-submit.*' -o -name 'gradus-notary-acceptance.*' \) -print -quit); then
   echo "FAIL: release workflow leaked a secure temporary file" >&2
   exit 1
 fi
@@ -946,12 +946,12 @@ for adversarial_scenario in pending terminal; do
     echo "FAIL: $adversarial_scenario defense reached stapling" >&2
     exit 1
   }
-  if find "$adversarial_app/build" -maxdepth 1 -name 'Gradus-*.zip' -print -quit | grep -q .; then
+  if grep -q . < <(find "$adversarial_app/build" -maxdepth 1 -name 'Gradus-*.zip' -print -quit); then
     echo "FAIL: $adversarial_scenario defense reached distributable packaging" >&2
     exit 1
   fi
-  if find "$TEST_ROOT/adversarial-tmp-$adversarial_scenario" -maxdepth 1 \
-    \( -name 'gradus-notary-submit.*' -o -name 'gradus-notary-acceptance.*' \) -print -quit | grep -q .; then
+  if grep -q . < <(find "$TEST_ROOT/adversarial-tmp-$adversarial_scenario" -maxdepth 1 \
+    \( -name 'gradus-notary-submit.*' -o -name 'gradus-notary-acceptance.*' \) -print -quit); then
     echo "FAIL: $adversarial_scenario defense leaked a secure temporary file" >&2
     exit 1
   fi
@@ -1010,12 +1010,12 @@ assert_no_release_downstream() {
     exit 1
   }
   if [[ -d "$audit_app/build" ]] &&
-    find "$audit_app/build" -maxdepth 1 -name 'Gradus-*.zip' -print -quit | grep -q .; then
+    grep -q . < <(find "$audit_app/build" -maxdepth 1 -name 'Gradus-*.zip' -print -quit); then
     echo "FAIL: $label reached distributable packaging" >&2
     exit 1
   fi
-  if find "$audit_tmp" -maxdepth 1 \
-    \( -name 'gradus-notary-submit.*' -o -name 'gradus-notary-acceptance.*' \) -print -quit | grep -q .; then
+  if grep -q . < <(find "$audit_tmp" -maxdepth 1 \
+    \( -name 'gradus-notary-submit.*' -o -name 'gradus-notary-acceptance.*' \) -print -quit); then
     echo "FAIL: $label leaked a secure temporary file" >&2
     exit 1
   fi

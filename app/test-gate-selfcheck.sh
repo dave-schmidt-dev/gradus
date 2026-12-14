@@ -1396,12 +1396,12 @@ FAKE
   fi
   sed "s/@STATUS@/$format_status/" >"$fake_static_bin/swiftformat" <<'FAKE'
 #!/usr/bin/env bash
-[[ "${1:-}" == "--version" ]] && { echo 'SwiftFormat 0.64.7'; exit 0; }
+[[ "${1:-}" == "--version" ]] && { echo 'SwiftFormat 0.64.8'; exit 0; }
 exit @STATUS@
 FAKE
   cat >"$fake_static_bin/shellcheck" <<'FAKE'
 #!/usr/bin/env bash
-echo 'ShellCheck 0.11.0'
+echo 'ShellCheck 0.12.0'
 FAKE
   chmod +x "$fake_static_bin/swiftformat" "$fake_static_bin/shellcheck"
 }

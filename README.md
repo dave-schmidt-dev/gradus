@@ -927,8 +927,8 @@ uv run pre-commit install   # installs the pre-commit and pre-push hooks
 ```
 
 - **pre-commit** (fast): `ruff check` + `ruff format --check` on changed Python files,
-  plus a fail-closed check requiring SwiftLint 0.65.1, SwiftFormat 0.64.7, and
-  ShellCheck 0.11.0,
+  plus a fail-closed check requiring SwiftLint 0.65.1, SwiftFormat 0.64.8, and
+  ShellCheck 0.12.0,
   plus strict SwiftLint and non-mutating SwiftFormat checks on changed Swift
   files, plus ShellCheck on changed shell scripts. SwiftLint uses the committed `.swiftlint-baseline.json` for the
   existing debt; any new warning or error fails the hook. SwiftFormat uses the
