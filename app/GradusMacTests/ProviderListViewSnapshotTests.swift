@@ -100,9 +100,9 @@ private func fixtureAntigravityEntry() -> ProviderEntry {
     )
 }
 
-private func fixtureCursorEntry() -> ProviderEntry {
+private func fixtureFailedEntry() -> ProviderEntry {
     ProviderEntry(
-        name: "Cursor",
+        name: "Gemini",
         ok: false,
         error: "transient fetch failure",
         windows: [],
@@ -134,7 +134,7 @@ private func fixtureDataProviders() -> [ProviderEntry] {
     [
         fixtureCodexEntry(),
         fixtureAntigravityEntry(),
-        fixtureCursorEntry(),
+        fixtureFailedEntry(),
         // Depleted, and deliberately listed first-ish in the input so
         // the baseline proves the *sort* moved it, not the fixture
         // order. Its presence is the point: with no depleted provider
@@ -151,7 +151,7 @@ private func fixtureDataProviders() -> [ProviderEntry] {
 @MainActor
 @Test func providerListViewShowsRetainedValuesAndActionableFailure() {
     let provider = ProviderEntry(
-        name: "Cursor",
+        name: "Gemini",
         ok: false,
         error: "Claude session expired: sign in at claude.ai",
         windows: [

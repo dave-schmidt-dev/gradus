@@ -333,7 +333,6 @@ def _is_transient_probe_error(snapshot: ProviderSnapshot) -> bool:
         "network error",
         "timed out",
         "invalid json",
-        "cursor api network error",
     )
     return any(marker in message for marker in transient_markers)
 
@@ -622,16 +621,6 @@ WINDOW_SPECS: dict[str, tuple[WindowSpec, ...]] = {
             "weekly", "session", "weekly_percent_left", reset_key="weekly_reset", window_hours=168.0
         ),
     ),
-    "Cursor": (
-        WindowSpec(
-            "billing_cycle",
-            "billing",
-            "credit_percent_left",
-            normalize="remaining",
-            start_key="billing_cycle_start",
-            end_key="billing_cycle_end_iso",
-        ),
-    ),
     # Mistral has two independent allowances. Switchyard's router vetoes on the
     # minimum across an entry's windows, so each allowance is its own entry.
     "Vibe": (
@@ -689,38 +678,6 @@ WINDOW_SPECS: dict[str, tuple[WindowSpec, ...]] = {
 
 WARNING_WINDOW_SPECS = {
     **WINDOW_SPECS,
-    # These pools are intentionally alert-only until snapshot schema v2. The
-    # v1 router payload remains billing_cycle-only for Cursor.
-    #
-    # ``ap`` is sourced from ``api_percent_used`` (Cursor's real API/
-    # third-party pool percent-used) rather than ``credit_percent_left``
-    # (a dollar-spend meter, not a usage pool — conflating the two produced
-    # a misleading "ap" row). Window IDs are kept as ``ac``/``ap`` rather
-    # than renamed: these WindowSpecs are reused verbatim as
-    # V2_WINDOW_SPECS["Cursor"] below, so the IDs double as the persisted
-    # schema-v2 window IDs INV-5 documents as part of the versioned
-    # contract consumed by hermes-publisher and review-plugin. Renaming
-    # them would be an incompatible windows[] change requiring a schema
-    # bump plus coordinated updates in both consumer repos (out of scope
-    # here) — see HISTORY.md 2026-07-16 for the full note.
-    "Cursor": (
-        WindowSpec(
-            "ac",
-            "billing",
-            "auto_percent_used",
-            normalize="used",
-            start_key="billing_cycle_start",
-            end_key="billing_cycle_end_iso",
-        ),
-        WindowSpec(
-            "ap",
-            "billing",
-            "api_percent_used",
-            normalize="used",
-            start_key="billing_cycle_start",
-            end_key="billing_cycle_end_iso",
-        ),
-    ),
     # TUI-only merged card (see ``ui.merge_mistral_snapshots``). Never published:
     # the snapshot file keeps "Vibe" and "Vibe Code" as separate entries.
     "Mistral": (
@@ -762,12 +719,8 @@ WARNING_WINDOW_SPECS = {
     ),
 }
 
-# Schema v2 keeps every non-Cursor window byte-for-byte compatible with v1,
-# while publishing Cursor's two actual capacity pools independently.
-V2_WINDOW_SPECS = {
-    **WINDOW_SPECS,
-    "Cursor": WARNING_WINDOW_SPECS["Cursor"],
-}
+# Schema v2 windows are byte-for-byte compatible with v1.
+V2_WINDOW_SPECS = {**WINDOW_SPECS}
 
 # Task A.1: the same third_party_* fields WARNING_WINDOW_SPECS["Antigravity"]
 # already sources for its interactive-only cg5/cg1w alert windows, but under
@@ -864,7 +817,7 @@ def _build_windows(
                 raw = data.get(spec.percent_key)
                 if spec.normalize == "used":
                     # INV-3: the single normalization point for billing usage
-                    # reported as used (Vibe and Cursor Auto + Composer).
+                    # reported as used (Vibe).
                     pct = 100.0 - float(raw) if percent_is_valid(raw) else None
                 else:
                     pct = float(raw) if percent_is_valid(raw) else None
@@ -882,7 +835,7 @@ def _build_windows(
                         start = datetime.fromisoformat(start_iso)
                         end = datetime.fromisoformat(end_iso)
                     except ValueError:
-                        # Capacity remains usable even when Cursor's billing
+                        # Capacity remains usable even when the billing
                         # boundaries are malformed; omit only pace metadata.
                         window_hours = None
                         reset_iso = None
@@ -946,8 +899,8 @@ def build_windows(snapshot: ProviderSnapshot, now: datetime) -> list[dict]:
 def normalized_warning_windows(snapshot: ProviderSnapshot, now: datetime) -> list[dict]:
     """Normalize windows for in-process UI and alert evaluation.
 
-    Unlike :func:`build_windows`, Cursor receives independent ``ac`` and
-    ``ap`` records, and Antigravity includes C+G ``cg5`` and ``cg1w`` records.
+    Unlike :func:`build_windows`, Antigravity includes C+G ``cg5`` and
+    ``cg1w`` records.
     This interactive state is deliberately not persisted.
     """
     return _build_windows(snapshot, now, WARNING_WINDOW_SPECS)
@@ -999,11 +952,6 @@ SAFE_DATA_KEYS = frozenset(
         "end_date",
         "monthly_percent_left",
         "monthly_reset",
-        "auto_percent_used",
-        "api_percent_used",
-        "billing_cycle_start",
-        "billing_cycle_end",
-        "billing_cycle_end_iso",
         "premium_percent_left",
         "premium_reset",
     }
@@ -1025,21 +973,6 @@ def project_data(snapshot: ProviderSnapshot) -> dict:
         for key, raw_value in data.items()
         if key in SAFE_DATA_KEYS and (value := _json_safe_value(raw_value)) is not _UNSAFE_JSON
     }
-    if snapshot.name == "Cursor":
-        # Cursor credit is on-demand spend-limit headroom, not included plan usage.
-        limit = data.get("on_demand_limit_cents")
-        used = data.get("on_demand_used_cents")
-        if (
-            not isinstance(limit, bool)
-            and isinstance(limit, (int, float))
-            and math.isfinite(limit)
-            and limit > 0
-            and not isinstance(used, bool)
-            and isinstance(used, (int, float))
-            and math.isfinite(used)
-            and used >= 0
-        ):
-            projected["credit_balance"] = max(0.0, float(limit) - float(used)) / 100.0
     return projected
 
 
@@ -1503,7 +1436,7 @@ def _build_snapshot_payload(
     Returns:
         A dict with ``schema_version``, ``updated_at`` (offset-aware ISO), and
         ``providers`` (a list of exactly seven entries — Codex, Claude,
-        Antigravity, Copilot, Cursor, OpenCode Go, and Vibe; schema v2 adds
+        Antigravity, Copilot, OpenCode Go, Vibe, and Vibe Code; schema v2 adds
         one more synthetic entry from those same probes: "Antigravity (Claude)"
         right after "Antigravity").
     """

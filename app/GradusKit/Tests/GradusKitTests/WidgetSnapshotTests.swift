@@ -205,7 +205,7 @@ private enum InjectedTemporaryDirectoryError: Error { case expected }
         throw InjectedWriteError()
     }
 
-    let newSnapshot = makeSampleSnapshot(providerName: "cursor", providerDisplayName: "Cursor")
+    let newSnapshot = makeSampleSnapshot(providerName: "copilot", providerDisplayName: "Copilot")
     #expect(throws: InjectedWriteError.self) {
         try failingStore.saveSnapshot(newSnapshot)
     }

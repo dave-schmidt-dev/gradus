@@ -161,7 +161,7 @@ func providerCreditSummary(_ provider: ProviderStatus) -> String? {
         guard let amount = formatter.string(from: NSNumber(value: credits)) else { return nil }
         return "Credits \(amount)"
     }
-    if name.contains("claude") || name.contains("cursor"),
+    if name.contains("claude"),
        let balance = validCredit(provider.data["credit_balance"]?.doubleValue) {
         return String(
             format: "Credit $%.2f", locale: Locale(identifier: "en_US_POSIX"), balance

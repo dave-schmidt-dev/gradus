@@ -64,8 +64,8 @@
     }
   },
   {
-    "providerName": "sample-cursor",
-    "providerDisplayName": "Sample Cursor",
+    "providerName": "sample-copilot",
+    "providerDisplayName": "Sample Copilot",
     "ok": true,
     "errorMessage": null,
     "windows": [

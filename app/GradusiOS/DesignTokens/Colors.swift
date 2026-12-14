@@ -21,7 +21,6 @@ import SwiftUI
 ///   Gemini pools use this key in the TUI, there is no dedicated
 ///   `accent.antigravity`)
 /// - copilot -> `accent.copilot` (color 117)
-/// - cursor -> `accent.cursor` (color 214)
 /// - vibe -> `accent.vibe` (color 208)
 /// - opencode -> `accent.opencode` (color 150)
 enum ProviderAccent {
@@ -30,7 +29,6 @@ enum ProviderAccent {
     static let antigravity = Color(hex: 0x5FD7D7)
     static let antigravityClaude = Color(hex: 0xAF87FF)
     static let copilot = Color(hex: 0x87D7FF)
-    static let cursor = Color(hex: 0xFFAF00)
     static let vibe = Color(hex: 0xFF8700)
     static let opencode = Color(hex: 0xAFD787)
 }

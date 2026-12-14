@@ -210,15 +210,15 @@ struct BackgroundAgentStateTests {
 
     @Test func providerAuthenticationIsNamedPerProviderAndSorted() {
         let state = resolve(providers: [
-            provider("Cursor", error: "Cursor session expired: run `cursor-agent login`"),
+            provider("Copilot", error: "Copilot session expired: run `gh auth login`"),
             provider("Claude", error: "auth required: no cached credentials"),
             provider("Codex", ok: true, error: nil)
         ])
 
-        #expect(state == .providerAuthRequired(["Claude", "Cursor"]))
+        #expect(state == .providerAuthRequired(["Claude", "Copilot"]))
         // Signing in happens outside Gradus; a button here could only explain.
         #expect(state.recoveryActions.isEmpty)
-        #expect(state.explanation.contains("Claude and Cursor"))
+        #expect(state.explanation.contains("Claude and Copilot"))
         #expect(state.explanation.contains("Safari for Vibe"))
     }
 
@@ -248,7 +248,7 @@ struct BackgroundAgentStateTests {
         // Each is listed here on purpose; a new explanation-only state is a
         // decision, not a default.
         let explanationOnly: [BackgroundAgentState] = [
-            .providerAuthRequired(["Cursor"]),
+            .providerAuthRequired(["Copilot"]),
             .prerequisiteMissing(["Vibe"]),
             .degraded(.missing), .degraded(.malformed), .degraded(.failed), .degraded(.timedOut)
         ]

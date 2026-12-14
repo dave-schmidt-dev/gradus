@@ -19,6 +19,10 @@ history from the overnight release train. New releases use
 
 Planned as 1.11.0.
 
+### Removed
+
+- Cursor is no longer a supported provider. The Cursor probe, its `ac`/`ap` windows, its card and login hint, and its Keychain item (`cursor-access-token`) are gone from the monitor, the Mac menu, and the iPhone/iPad app. The credential bridge still deletes a leftover `cursor_token.json`. Earlier entries below remain as history.
+
 ### Added
 
 - Mac and iPhone/iPad offer separate opt-in local alerts for new Codex banked

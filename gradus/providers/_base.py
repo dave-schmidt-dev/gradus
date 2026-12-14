@@ -204,7 +204,6 @@ _REGISTRATION_ORDER = (
     "Claude",
     "Antigravity",
     "Copilot",
-    "Cursor",
     "OpenCode Go",
     "Vibe",
     "Vibe Code",

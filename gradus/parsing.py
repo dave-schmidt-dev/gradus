@@ -1,4 +1,4 @@
-"""Status dataclasses for Codex, Claude, Antigravity, Cursor, Vibe, and OpenCode Go providers."""
+"""Status dataclasses for Codex, Claude, Antigravity, Vibe, and OpenCode Go providers."""
 
 from __future__ import annotations
 
@@ -247,29 +247,3 @@ class OpenCodeGoStatus:
 
     def to_dict(self) -> dict[str, Any]:
         return _without_probe_metadata(asdict(self))
-
-
-@dataclass(slots=True)
-class CursorStatus:
-    credit_percent_left: float | None
-    auto_percent_used: float | None
-    api_percent_used: float | None
-    remaining_cents: int | None
-    limit_cents: int | None
-    on_demand_limit_cents: int | None
-    on_demand_used_cents: int | None
-    plan_name: str | None
-    billing_cycle_start: str | None
-    billing_cycle_end: str | None
-    billing_cycle_end_iso: str | None
-    raw_text: str
-
-    def __post_init__(self) -> None:
-        for field in ("credit_percent_left", "auto_percent_used", "api_percent_used"):
-            val = _clamp_percent(getattr(self, field))
-            object.__setattr__(self, field, val)
-        if not isinstance(self.raw_text, str):
-            object.__setattr__(self, "raw_text", str(self.raw_text))
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)

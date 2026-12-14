@@ -271,7 +271,7 @@ func menuProviderCredit(_ provider: ProviderEntry) -> (label: String, value: Str
         guard let amount = formatter.string(from: NSNumber(value: credits)) else { return nil }
         return ("Credits", amount)
     }
-    if name.contains("claude") || name.contains("cursor"),
+    if name.contains("claude"),
        let balance = validCredit(provider.data["credit_balance"]?.doubleValue) {
         return (
             "Credit",

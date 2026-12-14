@@ -168,8 +168,8 @@ func dashboardSampleProviders() -> [ProviderStatus] {
             publishedAt: dashboardSnapshotFixedNow
         ),
         ProviderStatus(
-            providerName: "cursor",
-            providerDisplayName: "Cursor",
+            providerName: "gemini",
+            providerDisplayName: "Gemini",
             ok: false,
             errorMessage: "transient fetch failure",
             windows: [],
@@ -265,7 +265,7 @@ func truncationDivergentProviders() -> [ProviderStatus] {
         ),
         // Rounds up across the decimal band to "10.0", truncates to "9.9".
         provider(
-            "cursor", percentLeft: 9.97, paceDelta: -0.12, resetISO: "2026-07-27T02:14:34-04:00"
+            "gemini", percentLeft: 9.97, paceDelta: -0.12, resetISO: "2026-07-27T02:14:34-04:00"
         ),
         // The one that matters most: above the 0.5 depleted ceiling, so this
         // is a LIVE window, but `Int(0.7)` is 0 -- it rendered, and spoke to

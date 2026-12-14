@@ -25,13 +25,13 @@ private struct DuplicateFullFetcher: CloudFetcher {
         syncedAt: Date()
     )
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [makeStatus("cursor")], deletedProviderNames: [], newToken: Data([4]))
+        .success(changed: [makeStatus("copilot")], deletedProviderNames: [], newToken: Data([4]))
     ])
     let viewModel = makeViewModel(cache: cache, fetcher: fetcher)
 
     await viewModel.handleRemoteNotification()
 
-    #expect(viewModel.providers.map(\.providerName).sorted() == ["claude", "codex", "cursor"])
+    #expect(viewModel.providers.map(\.providerName).sorted() == ["claude", "codex", "copilot"])
     #expect(cache.loadChangeToken() == Data([4]))
     #expect(Set(cache.loadCachedStatuses().map(\.providerName)).count == cache.loadCachedStatuses().count)
 }

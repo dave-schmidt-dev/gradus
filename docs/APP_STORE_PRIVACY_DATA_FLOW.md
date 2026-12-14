@@ -91,7 +91,7 @@ and [App Store Connect app privacy](https://developer.apple.com/help/app-store-c
 ## Provider relationship and API-status language
 
 Gradus is an independent, unaffiliated client. “OpenAI,” “ChatGPT,”
-“Anthropic,” “Claude,” “Google,” “Antigravity,” “GitHub,” “Copilot,” “Cursor,”
+“Anthropic,” “Claude,” “Google,” “Antigravity,” “GitHub,” “Copilot,”
 “Mistral,” “Vibe,” and “OpenCode” are the names and/or trademarks of their
 respective owners. Their mention identifies the service whose usage data the
 user asked Gradus to observe; it does not imply sponsorship, endorsement,
@@ -108,7 +108,7 @@ does not bypass authentication or fabricate a value.
 
 The current source endpoints are listed in `gradus/providers/`:
 OpenAI/ChatGPT usage, Anthropic Claude usage, Google Cloud Code quota,
-GitHub Copilot, Cursor Dashboard, Mistral Vibe billing, and OpenCode Go.
+GitHub Copilot, Mistral Vibe billing, and OpenCode Go.
 This list is an implementation inventory, not a claim that each endpoint is a
 public API or that the provider endorses the integration.
 

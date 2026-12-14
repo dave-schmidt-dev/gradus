@@ -27,7 +27,7 @@ variant expose reset and exit controls. Sample entry waits for
 live lifecycle work to quiesce, suppresses remote pushes and notifications,
 and resumes live mode explicitly after exit.
 
-The terminal surface monitors local `codex`, `claude`, `agy`, `copilot`, `cursor`,
+The terminal surface monitors local `codex`, `claude`, `agy`, `copilot`,
 `vibe`, and `opencode go` usage.
 
 Probes provider APIs directly using locally authenticated credentials — no PTY, no CLI scraping. Each provider uses its own HTTP or internal API path, so probes are fast and reliable.
@@ -42,14 +42,12 @@ Probes provider APIs directly using locally authenticated credentials — no PTY
 - Monitors Claude usage through Claude Code's OAuth token and Anthropic's structured `https://api.anthropic.com/api/oauth/usage` endpoint — no PTY, terminal scraping, Safari cookies, or status-line cache
 - Monitors Antigravity (`agy`) usage via the daily Cloud Code `retrieveUserQuotaSummary` API with the CLI product/version request identity — the same grouped quota `agy`'s own Models & Quota panel shows. Google selects the CLI Gemini pool by this identity; a generic identity can omit Gemini, while the production host can report a different balance. Authenticates read-only with `agy`'s OAuth token from the macOS Keychain (service `gemini`, account `antigravity`); the monitor never refreshes or rewrites that token, so it can't disturb `agy`'s own auth.
 - Monitors Copilot usage via the GitHub REST API (using `gh` CLI credentials)
-- Monitors Cursor usage via its dashboard API, authenticating read-only with the Cursor CLI's OAuth token from the macOS Keychain (service `cursor-access-token`, account `cursor-user`); the monitor never refreshes or rewrites that token, so it can't disturb the CLI's own session
 - Monitors Mistral usage as two entries via the Mistral billing APIs: "Vibe Code" (the included Vibe Code allowance, window `billing_cycle`) and "Vibe" (the included API allowance, window `api_billing`, read from the admin console `billing.budget` route with the same Safari session). Switchyard routes on each entry's own minimum, so the snapshot file keeps two entries; the TUI (`ui.merge_mistral_snapshots`) and the Apple apps (`GradusKit.MistralMerge`, applied on decode) show them as one "Mistral" card with "API" and "Vibe" bars
 - Monitors OpenCode Go usage using the active OpenCode v2 Console OAuth connection, with the legacy API-key endpoint retained for older setups (5h/1w/monthly quota), without Safari
 - Refreshes every 120 seconds by default
 - Shows Codex and Claude session-window usage, reset times, and pace indicators. Codex windows are slotted by the API's declared window span, not by position. The Codex 5-hour limit row is hidden entirely when the upstream API omits it (as OpenAI has done since 2026-07) and reappears automatically once the API reports it again.
 - Shows Antigravity Gemini-group 5-hour and 1-week quota remaining, reset times, and pace indicators (matching `agy`'s Models & Quota panel), plus Claude+GPT (`cg5`, `cg1w`) rows whenever the canonical v2 snapshot contains valid tracked values. Rows render independently, including at exactly 100%; missing or malformed sibling rows are omitted. The TUI hydrates these rows from the internal `Antigravity (Claude)` synthetic entry at read time.
 - Shows Copilot monthly remaining (`mo`), reset, and billing-cycle pace
-- Shows Cursor Auto + Composer (`ac`) and API (`ap`) remaining capacity, billing-cycle reset, and pace
 - Shows Vibe monthly remaining (`mo`), reset, and billing-cycle pace
 - Shows OpenCode Go 5h/1w/monthly remaining quota, reset times, and pace indicators
 - Shows compact single-line error cards to reduce vertical noise when a provider is unavailable
@@ -59,7 +57,7 @@ Probes provider APIs directly using locally authenticated credentials — no PTY
 - The history tab reads only the credential-free v2 journal and plots one provider/window at a time with actual remaining capacity, the canonical pace guide, and bounded `[1-9]` provider, `[/]` window, and `[j/k]` point controls. It reports missing, empty, and corrupt history explicitly; `--once` remains the bars-only reader.
 - Supports `.gradus.json` (legacy `.ai_monitor.json` also read as a fallback) for provider selection and interval configuration
 - Sends one-shot macOS pace/depletion notifications and marks warning providers with a `[!]` badge
-- Renders depleted providers as centered 1-line micro-cards paired side-by-side (ratio Cursor:Copilot:Vibe = 2:1:1) at the bottom of the dashboard to conserve vertical space
+- Renders depleted providers as centered 1-line micro-cards paired side-by-side at the bottom of the dashboard to conserve vertical space
 - Uses a shared provider card renderer so reset labels and pacing rows stay aligned across providers
 - Canonicalizes reset displays to one local format across provider-specific strings
 - Renders a compact grid dashboard optimized for terminal use
@@ -72,7 +70,6 @@ Probes provider APIs directly using locally authenticated credentials — no PTY
 - Claude: Claude Code authenticated with `claude auth login`; Gradus reads the OAuth access token read-only from the macOS Keychain (service `Claude Code-credentials`) and sends it only to Anthropic's usage endpoint. On a stale access token with a verified future refresh expiry, the credential-aware producer makes at most one bounded (30 s) call to Claude Code itself: `claude -p --model haiku --tools "" --no-session-persistence --strict-mcp-config --disable-slash-commands --settings '{"disableAllHooks":true}' --output-format json 'Reply with exactly OK.'`, run from a temporary directory. Claude Code refreshes and writes back its own grant as a side effect. Only a JSON result with `type: "result"`, boolean `is_error: false`, and `result` equal to `OK`, followed by a fresh Keychain expiry, permits a usage request; any other outcome logs one fixed reason class (`not_found`, `spawn_error`, `timeout`, `nonzero_exit`, `bad_envelope`, `keychain_reload_failed`, `still_stale`) at WARNING. Busy, failed, timed-out, or unchanged recovery retains the explicit stale state and cached reading. Consumer paths never launch Claude Code, and Gradus never mints, writes, or logs a token, handles credential material or promises automatic login. Absent or malformed refresh metadata, or no valid cached reading, reports a no-values unavailable state. The canonical provider remains `ok: false` in all of these cases so routers fail closed. Run `claude auth login` only when the refresh grant is known to have expired.
 - Antigravity (`agy`): signed in via `agy` (stores its OAuth token in the macOS Keychain). The monitor reads it read-only; the first read may prompt for Keychain access — choose "Always Allow" so background refreshes stay silent. The token expires ~hourly and only `agy` refreshes it, so when the token lapses the monitor **nudges `agy` to refresh its own token** by running `agy models` (a non-interactive, quota-free authenticated command) and re-reads the Keychain — the card self-heals without manual action. If that nudge can't recover (e.g. `agy` isn't installed on `PATH`, or `agy`'s own refresh token is dead), the card falls back to an auth error; run `agy` to re-authenticate. The nudge is available only to the credential-aware producer, never to reader commands (INV-2).
 - Copilot: `gh` CLI authenticated (`gh auth login` or OAuth token present)
-- Cursor: signed in via the Cursor CLI (`cursor-agent login`), which stores its session in fixed macOS Keychain items; the monitor reads them read-only. The token is long-lived and only the CLI refreshes it, so when it lapses the card reports an actionable re-login instead of going stale
 - Mistral console session authenticated (the macOS credential bridge reads Safari cookies)
 - OpenCode Go: the active Console OAuth connection in OpenCode v2 is read from `~/.local/share/opencode/opencode.db` in SQLite read-only mode. Gradus reloads the selected credential on each producer cycle and sends its access token and selected workspace only to the fixed official Console status endpoint. It never reads browser cookies, refreshes tokens, or writes OpenCode credentials. OpenCode owns token refresh; an expired access token reports unavailable until OpenCode refreshes it.
   When no active OAuth connection exists, the legacy API-key path reads Keychain service `OpenCode Go`, account `default`. OAuth rejection or an unreadable database never switches silently to that key. A Cloudflare block or permission failure is reported separately from rejected credentials. Both quota paths expose rolling, weekly, and monthly windows; Zen credit balance remains unavailable.
@@ -137,7 +134,7 @@ Optional config file (`.gradus.json` in your current working directory; legacy `
 
 ```json
 {
-  "providers": ["Claude", "Codex", "Copilot", "Cursor", "Antigravity", "OpenCode Go", "Vibe", "Vibe Code"],
+  "providers": ["Claude", "Codex", "Copilot", "Antigravity", "OpenCode Go", "Vibe", "Vibe Code"],
   "interval": 120
 }
 ```
@@ -190,10 +187,9 @@ The TUI hydrates the C+G rows from the canonical schema-v2 `Antigravity (Claude)
 
 Either recognized group may be absent from the quota response. The endpoint has been observed returning only the third-party `3p-*` group; in that case the Gemini `5h`/`1w` rows stay unknown (`n/a`) rather than defaulting to 0% or 100%, and the returned C+G values are still tracked. A malformed or missing sibling group never discards the other pool's valid data. A response whose groups match neither `gemini-*` nor `3p-*` bucket IDs (including an empty `groups` list) fails closed as a probe error instead of reporting invented capacity.
 
-Copilot / Cursor / Vibe cards show:
+Copilot / Vibe cards show:
 
 - `mo`: monthly remaining percentage, billing-cycle reset, pace indicator
-- Cursor: `ac` and `ap` remaining percentages, billing-cycle reset, pace indicator
 
 Reset displays are normalized before rendering:
 
@@ -360,7 +356,7 @@ agent path.
 `GradusCredentialBridge.app` is the single-purpose, Developer-ID-signed, separately identified
 app that reads Safari's cookie jar and atomically refreshes the local caches for the remaining
 browser-backed providers at mode `0600` inside a `0700` cache directory; Python only consumes
-those caches. Claude, the legacy OpenCode Go API-key path, and Cursor are Keychain-backed and have no Safari path at
+those caches. Claude, and the legacy OpenCode Go API-key path are Keychain-backed and have no Safari path at
 all. For the normal bundled path, grant Full Disk Access only to the outer `Gradus.app`, which
 macOS treats as the responsible TCC identity for its agent and nested bridge. Do not grant it to
 the repository Python, its virtual environment, the launchd wrapper, or the agent executable.
@@ -401,7 +397,7 @@ bridge without changing `~/Applications`.
 }
 ```
 
-All 8 canonical providers are always present (Codex, Claude, Antigravity, Copilot, Cursor, OpenCode Go, Vibe, Vibe Code); a not-enabled or filtered provider appears as `ok: false, error: "provider not enabled"`. `percent_left` is always remaining (0–100). `pace_delta` is a signed fraction — positive means healthy (remaining capacity ahead of expected consumption rate), unclamped.
+All 8 canonical providers are always present (Codex, Claude, Antigravity, Copilot, OpenCode Go, Vibe, Vibe Code); a not-enabled or filtered provider appears as `ok: false, error: "provider not enabled"`. `percent_left` is always remaining (0–100). `pace_delta` is a signed fraction — positive means healthy (remaining capacity ahead of expected consumption rate), unclamped.
 
 `.state/snapshot-v2.json` is consumed by hermes-publisher's GradusCollector as well as review-plugin; consumers reject unsupported schema_version. Incompatible changes to top-level payload, provider-entry fields, or windows[] require a schema bump and coordinated compatibility updates in both consumer projects. Schema v2 includes the synthetic `Antigravity (Claude)` entry so the shared third-party pool is visible to consumers. `--json` is a reader presentation of the canonical snapshot and does not select or persist a router schema.
 
@@ -429,16 +425,15 @@ The compact JSON result reports `history_status`, the nearest prior observation,
 - The live TUI watches the canonical snapshot during its countdown; it does not probe automatically. Full and compact rows append valid supplemental provider credits without turning them into quota windows or alert inputs.
 - Live rendering uses the `rich` library's `Live` display with alt-screen mode, eliminating scrollback buffer growth.
 - In live mode, press `q` to quit, `r` to trigger an immediate refresh, or `s` to cycle Most urgent, Reset soonest, and Name A-Z. The sort choice is local to this TUI and persists in `.state/tui-settings.json`.
-- The macOS credential bridge reads Safari's binary cookie store only for Vibe. Cursor reads the Cursor CLI's OAuth token and OpenCode Go its API key, each from a fixed macOS Keychain item. Claude usage is not part of this bridge: it uses Claude Code's Keychain OAuth token directly.
+- The macOS credential bridge reads Safari's binary cookie store only for Vibe. OpenCode Go reads its API key from a fixed macOS Keychain item. Claude usage is not part of this bridge: it uses Claude Code's Keychain OAuth token directly.
 - **Credential storage.** `GradusCredentialBridge.app` writes only Vibe's Safari-derived `.cache/vibe_cookies.json` at mode `0600` in a `0700` directory via an atomic temporary-file rename; the Vibe provider only reads and opportunistically tightens it. Claude and OpenCode Go credentials remain in fixed macOS Keychain items and are never persisted by Gradus. The Codex `~/.codex/auth.json` continues to use the Python private-write helper. Note that `0600` protects against *other local users*; it does **not** stop iCloud replication. The cache lives under `~/Documents/Projects/gradus/.cache/`; if you ever enable **Desktop & Documents** iCloud sync, exclude this project (or its `.cache/`) from sync so the Vibe session is not copied to Apple's cloud. (Desktop & Documents sync is off by default.)
 - A normalized window warns when the usage-signal ramp classifies it **orange or red** — the same rule that colors the row, not a parallel one. In practice that means depleted, or a finite pace delta below `-0.10`, or (for a window whose payload carries no reset timestamp, so no pace can be computed) below 40% remaining. Every window spec defines a pace source, so the third case is a degraded-data path rather than a normal one. `[!]` badges, one-shot macOS notifications, the Mac menu's "N low" count, the iPhone's warning tier and the CloudKit push subscription all read this one predicate, aggregated the same way: a provider warns when **any** of its windows does. iOS warning notifications identify the provider and triggering window, then state the remaining percentage and configured local threshold; the generic provider-warning fallback does not invent a threshold when no valid warning window supplies one. Antigravity's conditional C+G rows (`cg5`, `cg1w`) participate in this membership.
 - Vibe uses Mistral's `usage_percentage` field as percent used directly. If Mistral shows `1.08% used`, Gradus will render about `99%` remaining after rounding.
-- Cursor's dashboard API is private and undocumented, so the shape it returns can change without notice. Gradus reads it as a consumer only — Keychain token in, usage out, no refresh, no write-back, no browser cookie. A rejected or expired session fails closed with an actionable `cursor-agent login` message rather than a fabricated zero.
-- **Keychain boundary, rollback shape, and live validation.** Legacy OpenCode Go API keys and Cursor read fixed macOS Keychain generic-password items read-only, with no refresh, no write-back, and no browser cookie; Claude is Keychain-backed the same way. Moving them off Safari is one-way by construction: `GradusCredentialBridge.app` *deletes* any legacy `cursor_token.json` or `opencode_go_cookies.json` it finds and never reads them, so the rollback shape is a new bridge release plus a fresh Full Disk Access grant, not a flag flip on a dormant browser path. Because identity-bound Keychain ACLs cannot be exercised by an unsigned test binary, the automated suite stubs `security` and never touches a live Keychain item: **live signed-Keychain validation is a separate human-executed gate** run against a signed, installed candidate. It sits deliberately outside `app/test-gate.sh` and is tracked as a `RELEASE_CHECKLIST.md` step rather than as a unit test.
+- **Keychain boundary, rollback shape, and live validation.** Legacy OpenCode Go API keys read fixed macOS Keychain generic-password items read-only, with no refresh, no write-back, and no browser cookie; Claude is Keychain-backed the same way. Moving it off Safari is one-way by construction: `GradusCredentialBridge.app` *deletes* any legacy `opencode_go_cookies.json` (and the retired `cursor_token.json`) it finds and never reads them, so the rollback shape is a new bridge release plus a fresh Full Disk Access grant, not a flag flip on a dormant browser path. Because identity-bound Keychain ACLs cannot be exercised by an unsigned test binary, the automated suite stubs `security` and never touches a live Keychain item: **live signed-Keychain validation is a separate human-executed gate** run against a signed, installed candidate. It sits deliberately outside `app/test-gate.sh` and is tracked as a `RELEASE_CHECKLIST.md` step rather than as a unit test.
 
 ## Limitations
 
-- This depends on current local CLI/API behavior across `codex`, `claude`, `agy`, `copilot`, `cursor`, `vibe`, and `opencode.ai`.
+- This depends on current local CLI/API behavior across `codex`, `claude`, `agy`, `copilot`, `vibe`, and `opencode.ai`.
 - Reset windows are only shown when the provider's structured response exposes them.
 - OpenCode Go prefers the active OpenCode v2 Console OAuth credential and reads `/console/api/go/status` with its selected workspace; its legacy API-key path uses `/zen/go/v1/usage`. Neither path requires console server-function IDs or browser cookies. Console quota meters are normalized from used/limit values; absent windows stay unknown. OAuth endpoint behavior still requires live installed-runtime verification for each candidate.
 
@@ -898,7 +893,7 @@ The same rule is why product/workflow questions here are settled by
   - `_base.py` — shared utilities, private-file helpers, headless guard
   - `_codex_helpers.py` — Codex window helpers
   - `_seroval.py` — SolidStart seroval decoder
-  - `antigravity.py`, `claude.py`, `codex.py`, `copilot.py`, `cursor.py`, `opencode_go.py`, `vibe.py`
+  - `antigravity.py`, `claude.py`, `codex.py`, `copilot.py`, `opencode_go.py`, `vibe.py`
 - `gradus/parsing.py` — status dataclasses
 - `gradus/snapshot.py` — snapshot normalization and persistence
 - `gradus/ui.py` — terminal dashboard

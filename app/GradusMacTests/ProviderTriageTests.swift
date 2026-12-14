@@ -67,7 +67,7 @@ struct ProviderTriageTests {
     }
 
     @Test func orangeAndRedNeedAttention() {
-        #expect(ProviderTriage.needsAttention(provider("Cursor", percentLeft: 50, paceDelta: -0.20)))
+        #expect(ProviderTriage.needsAttention(provider("Copilot", percentLeft: 50, paceDelta: -0.20)))
         #expect(ProviderTriage.needsAttention(provider("Vibe", percentLeft: 50, paceDelta: -0.40)))
     }
 
@@ -84,7 +84,7 @@ struct ProviderTriageTests {
 
     /// Depletion overrides pace -- there is nothing left to pace.
     @Test func depletedNeedsAttentionRegardlessOfPace() {
-        #expect(ProviderTriage.needsAttention(provider("Cursor", percentLeft: 0, paceDelta: 0.50)))
+        #expect(ProviderTriage.needsAttention(provider("Copilot", percentLeft: 0, paceDelta: 0.50)))
     }
 
     @Test func providerWithNoWindowsDoesNotNeedAttention() {
@@ -245,35 +245,6 @@ extension ProviderTriageTests {
         #expect(provider("NoWindows").rankingIsDepleted == false)
     }
 
-    @Test func cursorRankingRequiresEveryPresentCapacityPoolToBeDepleted() {
-        let split = ProviderEntry(
-            name: "Cursor",
-            ok: true,
-            error: nil,
-            windows: [
-                ProviderWindow(id: "ac", percentLeft: 0.0, resetISO: nil, windowHours: nil, paceDelta: nil),
-                ProviderWindow(id: "ap", percentLeft: 91.0, resetISO: nil, windowHours: nil, paceDelta: nil),
-                ProviderWindow(id: "unknown", percentLeft: 0.0, resetISO: nil, windowHours: nil, paceDelta: nil)
-            ],
-            data: [:],
-            observedAt: nil
-        )
-        #expect(split.rankingIsDepleted == false)
-
-        let onlyDepletedPool = ProviderEntry(
-            name: "Cursor",
-            ok: true,
-            error: nil,
-            windows: [
-                ProviderWindow(id: "ac", percentLeft: 0.0, resetISO: nil, windowHours: nil, paceDelta: nil),
-                ProviderWindow(id: "unknown", percentLeft: 0.0, resetISO: nil, windowHours: nil, paceDelta: nil)
-            ],
-            data: [:],
-            observedAt: nil
-        )
-        #expect(onlyDepletedPool.rankingIsDepleted == true)
-    }
-
     /// The local threshold may only ever *add* providers to the attention
     /// tier. If raising it could clear a pace warning the shared ramp already
     /// raised, the setting would be a way to silence real alerts.
@@ -348,11 +319,6 @@ extension ProviderTriageTests {
         #expect(menuProviderCredit(claude)?.label == "Credit")
         #expect(menuProviderCredit(claude)?.value == "$87.75")
 
-        let cursor = provider("Cursor", percentLeft: 80, data: ["credit_balance": .double(5)])
-        #expect(providerCreditSummary(cursor) == "Credit $5.00")
-        #expect(menuProviderCredit(cursor)?.label == "Credit")
-        #expect(menuProviderCredit(cursor)?.value == "$5.00")
-
         // Missing data
         let missingCredit = provider("Codex", percentLeft: 80)
         #expect(providerCreditSummary(missingCredit) == nil)
@@ -372,7 +338,7 @@ extension ProviderTriageTests {
         let nanCredit = provider("Claude", percentLeft: 80, data: ["credit_balance": .double(.nan)])
         #expect(providerCreditSummary(nanCredit) == nil)
 
-        let infCredit = provider("Cursor", percentLeft: 80, data: ["credit_balance": .double(.infinity)])
+        let infCredit = provider("Claude", percentLeft: 80, data: ["credit_balance": .double(.infinity)])
         #expect(providerCreditSummary(infCredit) == nil)
 
         // Provider-mismatched data
@@ -387,9 +353,6 @@ extension ProviderTriageTests {
 
         let claudeWithCredits = provider("Claude", percentLeft: 80, data: ["credits": .double(500)])
         #expect(providerCreditSummary(claudeWithCredits) == nil)
-
-        let cursorWithCredits = provider("Cursor", percentLeft: 80, data: ["credits": .double(500)])
-        #expect(providerCreditSummary(cursorWithCredits) == nil)
 
         let opencodeWithBalance = provider("OpenCode Go", percentLeft: 80, data: ["credit_balance": .double(10.0)])
         #expect(providerCreditSummary(opencodeWithBalance) == nil)

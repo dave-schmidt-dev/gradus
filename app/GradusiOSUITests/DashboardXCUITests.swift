@@ -188,7 +188,7 @@ final class DashboardXCUITests: XCTestCase {
         let app = launch(.noAccount)
         app.buttons["explore-sample"].tap()
         XCTAssertTrue(staticText(containing: "Local-only sample data", in: app).waitForExistence(timeout: 8))
-        XCTAssertTrue(app.staticTexts["Sample Cursor"].exists)
+        XCTAssertTrue(app.staticTexts["Sample Copilot"].exists)
         openSettings(in: app)
 
         let widgetProviders = app.buttons["widget-providers-button"]
@@ -200,11 +200,11 @@ final class DashboardXCUITests: XCTestCase {
         widgetProviders.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(app.staticTexts["Widget Providers"].waitForExistence(timeout: 5))
 
-        let cursor = app.switches["widget-provider-sample-cursor-toggle"]
-        XCTAssertTrue(cursor.waitForExistence(timeout: 5))
-        XCTAssertEqual(cursor.value as? String, "1")
-        cursor.tap()
-        XCTAssertEqual(cursor.value as? String, "0")
+        let copilot = app.switches["widget-provider-sample-copilot-toggle"]
+        XCTAssertTrue(copilot.waitForExistence(timeout: 5))
+        XCTAssertEqual(copilot.value as? String, "1")
+        copilot.tap()
+        XCTAssertEqual(copilot.value as? String, "0")
 
         let closeWidgetProviders = app.buttons["widget-providers-close"]
         XCTAssertTrue(closeWidgetProviders.waitForExistence(timeout: 5))
@@ -214,7 +214,7 @@ final class DashboardXCUITests: XCTestCase {
         let closeSettings = app.buttons["xmark"]
         XCTAssertTrue(closeSettings.waitForExistence(timeout: 5))
         closeSettings.tap()
-        XCTAssertTrue(app.staticTexts["Sample Cursor"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Sample Copilot"].waitForExistence(timeout: 5))
     }
 
     private func launch(_ fixture: Fixture, cardColumns: Int? = nil) -> XCUIApplication {

@@ -39,7 +39,6 @@ from .antigravity import AntigravityProvider
 from .claude import ClaudeHttpProvider
 from .codex import CodexHttpProvider
 from .copilot import CopilotHttpProvider
-from .cursor import CursorProvider
 from .opencode_go import OpenCodeGoProvider
 from .vibe import VibeApiProvider, VibeCodeProvider
 
@@ -48,7 +47,6 @@ __all__ = [
     "ClaudeHttpProvider",
     "CodexHttpProvider",
     "CopilotHttpProvider",
-    "CursorProvider",
     "OpenCodeGoProvider",
     "VibeApiProvider",
     "VibeCodeProvider",

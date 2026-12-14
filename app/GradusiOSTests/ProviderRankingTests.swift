@@ -154,10 +154,10 @@ private func makeProvider(
 // MARK: - rankProviders tiering
 
 @Test func erroredProviderWithNoWindowsRanksFirstRegardlessOfOthers() {
-    let errored = makeProvider(name: "cursor", ok: false, errorMessage: "boom", windows: [])
+    let errored = makeProvider(name: "copilot", ok: false, errorMessage: "boom", windows: [])
     let healthy = makeProvider(name: "codex", windows: [makeWindow(percentLeft: 99)])
     let ranked = rankProviders([healthy, errored], localThreshold: 20)
-    #expect(ranked.map(\.providerName) == ["cursor", "codex"])
+    #expect(ranked.map(\.providerName) == ["copilot", "codex"])
 }
 
 @Test func attentionTierUnionPredicateCorrectness() {

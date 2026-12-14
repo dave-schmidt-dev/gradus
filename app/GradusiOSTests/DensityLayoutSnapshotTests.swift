@@ -123,7 +123,7 @@ import Testing
 // content). A device size where all three densities resolved to the same
 // column count would hide the layout consequence and record only spacing.
 //
-// The fixture is `fullProviderSet()` — 8 providers with 1, 2 or 3 windows
+// The fixture is `fullProviderSet()` — 7 providers with 1, 2 or 3 windows
 // each. The uneven window counts matter: they are what makes the ragged-row
 // behavior visible (TASKS row 23), which `.large` makes worse because taller
 // cards mean a taller `LazyVGrid` row. These baselines are expected to show

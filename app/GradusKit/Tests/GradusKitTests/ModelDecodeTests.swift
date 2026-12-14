@@ -12,12 +12,12 @@ private func loadGoldenFixtureData() throws -> Data {
     #expect(payload.schemaVersion == 2)
     // Includes the synthetic v2-only entry "Antigravity (Claude)". The file has
     // separate "Vibe" and "Vibe Code" entries; decoding merges them into one
-    // "Mistral" card, so nine entries in the file decode to eight providers.
-    #expect(payload.providers.count == 8)
+    // "Mistral" card, so eight entries in the file decode to seven providers.
+    #expect(payload.providers.count == 7)
     let names = Set(payload.providers.map(\.name))
     #expect(
         names == [
-            "Codex", "Claude", "Antigravity", "Antigravity (Claude)", "Copilot", "Cursor",
+            "Codex", "Claude", "Antigravity", "Antigravity (Claude)", "Copilot",
             "OpenCode Go", "Mistral"
         ]
     )
@@ -46,7 +46,7 @@ private func loadGoldenFixtureData() throws -> Data {
     #expect(payload.providers.count == 1)
 }
 
-@Test func rejectsWrongSchemaVersion() throws {
+@Test func rejectsWrongSchemaVersion() {
     let json = """
     {"schema_version": 1, "updated_at": "2026-08-02T20:00:00-04:00", "providers": []}
     """
@@ -55,7 +55,7 @@ private func loadGoldenFixtureData() throws -> Data {
     }
 }
 
-@Test func rejectsFutureSchemaVersionToo() throws {
+@Test func rejectsFutureSchemaVersionToo() {
     let json = """
     {"schema_version": 3, "updated_at": "2026-08-02T20:00:00-04:00", "providers": []}
     """

@@ -115,11 +115,11 @@ private let fixedTestDate = Date(timeIntervalSince1970: 1_785_000_000)
 
     viewModel.showExhausted = false
     viewModel.providerSortOption = .nameAZ
-    viewModel.setProviderIncludedInWidget("cursor", included: false)
+    viewModel.setProviderIncludedInWidget("copilot", included: false)
     let reloaded = DashboardViewModel(cache: cache, userDefaults: defaults)
     #expect(!reloaded.showExhausted)
     #expect(reloaded.providerSortOption == .nameAZ)
-    #expect(reloaded.widgetExcludedProviderNames == ["cursor"])
+    #expect(reloaded.widgetExcludedProviderNames == ["copilot"])
     #expect(reloaded.providers.isEmpty)
 
     // Preferences remain view-model state: the provider payload has no local
@@ -142,7 +142,7 @@ private let fixedTestDate = Date(timeIntervalSince1970: 1_785_000_000)
         publishedAt: fixedTestDate, syncSource: olderSource
     )
     let newerExhausted = ProviderStatus(
-        providerName: "cursor", providerDisplayName: "Cursor", ok: true, errorMessage: nil,
+        providerName: "copilot", providerDisplayName: "Copilot", ok: true, errorMessage: nil,
         windows: [ProviderWindow(id: "weekly", percentLeft: 0, resetISO: nil, windowHours: 168, paceDelta: nil)],
         data: [:], observedAt: nil, snapshotUpdatedAt: "2026-08-04T12:05:00Z",
         publishedAt: fixedTestDate.addingTimeInterval(60), syncSource: newerSource

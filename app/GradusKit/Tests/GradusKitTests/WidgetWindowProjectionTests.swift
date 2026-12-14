@@ -9,8 +9,6 @@ import Testing
     #expect(normalizedWidgetWindowLabel(for: "weekly") == "Weekly")
     #expect(normalizedWidgetWindowLabel(for: "monthly") == "Monthly")
     #expect(normalizedWidgetWindowLabel(for: "premium") == "Monthly")
-    #expect(normalizedWidgetWindowLabel(for: "ac") == "Auto")
-    #expect(normalizedWidgetWindowLabel(for: "ap") == "API")
     #expect(normalizedWidgetWindowLabel(for: "cg5") == "5 Hour (CG)")
     #expect(normalizedWidgetWindowLabel(for: "cg1w") == "Weekly (CG)")
     #expect(normalizedWidgetWindowLabel(for: "cg_five_hour") == "5 Hour (CG)")

@@ -923,37 +923,6 @@ class ProviderPanelTests(unittest.TestCase):
         parts = [text for text, _style in _compact_window_parts(snap, self.now)]
         self.assertIn("Credit:$87.75", parts)
 
-    def test_cursor_panel_shows_two_decimal_credit_balance_only_when_present(self) -> None:
-        data = {
-            "auto_percent_used": 20,
-            "api_percent_used": 30,
-            "credit_balance": 5.0,
-        }
-        snap = ProviderSnapshot(name="Cursor", ok=True, source="cli", data=data)
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertIn("Credit", output)
-        self.assertIn("$5.00", output)
-
-        without_balance = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="cli",
-            data={"auto_percent_used": 20, "api_percent_used": 30},
-        )
-        self.assertNotIn(
-            "Credit", _capture(build_provider_panel(without_balance, self.now), width=50)
-        )
-
-    def test_cursor_compact_line_shows_two_decimal_credit_balance(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="cli",
-            data={"auto_percent_used": 20, "api_percent_used": 30, "credit_balance": 5.0},
-        )
-        parts = [text for text, _style in _compact_window_parts(snap, self.now)]
-        self.assertIn("Credit:$5.00", parts)
-
     def test_provider_mismatch_and_unrelated_omit_credits(self) -> None:
         # Codex with zen_credit or credit_balance
         codex_mismatch = ProviderSnapshot(
@@ -1434,76 +1403,6 @@ class ProviderPanelTests(unittest.TestCase):
         self.assertIn("error", output)
         self.assertIn("connection timeout", output)
 
-    def test_cursor_panel_shows_auto_composer_and_api_remaining_metrics(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "credit_percent_left": 82.5,
-                "auto_percent_used": 6.6,
-                "api_percent_used": 1.5,
-                "plan_name": "pro",
-                "billing_cycle_end": "Resets Apr 30 at 8:00 PM",
-            },
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
-        self.assertIn("Cursor", output)
-        self.assertIn("ac", output)
-        self.assertIn("ap", output)
-        self.assertIn("93%", output)
-        # api_percent_used 1.5% used -> 98.5% remaining (banker's rounding -> 98%).
-        self.assertIn("98%", output)
-        # The dollar-spend meter (credit_percent_left=82.5) must no longer render.
-        self.assertNotIn("82%", output)
-        self.assertNotIn("pl", output)
-        self.assertNotIn("pro", output)
-
-    def test_cursor_badge_marks_independent_warning_pool(self) -> None:
-        one_warning = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={"auto_percent_used": 100, "api_percent_used": 18},
-        )
-        # 50% used, not 80%. These fixtures omit the billing cycle, so neither
-        # pool has a pace and both fall back to the percent ramp -- under which
-        # 20% left is orange and does warn. 50% left is yellow and does not.
-        no_warning = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={"auto_percent_used": 50, "api_percent_used": 18},
-        )
-
-        warning_output = _capture(build_provider_panel(one_warning, self.now), width=44)
-        no_warning_output = _capture(build_provider_panel(no_warning, self.now), width=44)
-
-        self.assertIn("[!]", warning_output)
-        self.assertNotIn("[!]", no_warning_output)
-
-    def test_cursor_badge_allows_api_pool_to_warn_independently(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={"api_percent_used": 100},
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
-        self.assertIn("[!]", output)
-
-    def test_cursor_boolean_pool_values_render_as_absent(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={"auto_percent_used": True, "api_percent_used": False},
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
-        self.assertNotIn("[!]", output)
-        self.assertNotIn("0%", output)
-        self.assertEqual(output.count("n/a"), 4)
-
     def test_vibe_panel_shows_monthly_usage(self) -> None:
         snap = ProviderSnapshot(
             name="Vibe",
@@ -1899,76 +1798,6 @@ class ProviderPanelTests(unittest.TestCase):
         self.assertNotIn("░", output)
         self.assertNotIn("▓", output)
 
-    def test_empty_view_cursor(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "auto_percent_used": 100,
-                "api_percent_used": 100,
-                "billing_cycle_end": "Resets Apr 30 at 8:00 PM",
-                "plan_name": "pro",
-            },
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("ac", output)
-        self.assertIn("ap", output)
-        self.assertIn("until", output)
-        self.assertEqual(output.count("until"), 2)
-        self.assertNotIn("▓", output)
-        self.assertNotIn("pl", output)
-        self.assertNotIn("pro", output)
-
-    def test_empty_view_cursor_api_pool_zero(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "auto_percent_used": 10,
-                "api_percent_used": 100,
-                "billing_cycle_end": "Resets Apr 30 at 8:00 PM",
-            },
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("ac", output)
-        self.assertIn("ap", output)
-        self.assertNotIn("until", output)
-        self.assertIn("90%", output)
-
-    def test_empty_view_cursor_omits_absent_pool(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "api_percent_used": 100,
-                "billing_cycle_end": "Resets Apr 30 at 8:00 PM",
-            },
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("ap", output)
-        self.assertNotIn("ac", output)
-        self.assertEqual(output.count("until"), 1)
-
-    def test_cursor_auto_composer_zero_keeps_api_pool_available(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "auto_percent_used": 100,
-                "api_percent_used": 18,
-                "billing_cycle_end": "Resets Apr 30 at 8:00 PM",
-            },
-        )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("ac", output)
-        self.assertIn("ap", output)
-        self.assertNotIn("until", output)
-        self.assertIn("82%", output)
-
     def test_empty_view_vibe(self) -> None:
         snap = ProviderSnapshot(
             name="Vibe",
@@ -2148,16 +1977,6 @@ class DashboardTests(unittest.TestCase):
                 "third_party_five_hour_reset": "Resets 1:16 PM",
             },
         )
-        cursor = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "auto_percent_used": 20,
-                "api_percent_used": 40,
-                "billing_cycle_end": "Resets Mar 30 at 9 PM",
-            },
-        )
         vibe = ProviderSnapshot(
             name="Vibe",
             ok=True,
@@ -2166,13 +1985,11 @@ class DashboardTests(unittest.TestCase):
         )
 
         output = _capture(
-            build_dashboard(
-                [self.codex_snap, self.claude_snap, antigravity, cursor, vibe], self.now, 30
-            ),
+            build_dashboard([self.codex_snap, self.claude_snap, antigravity, vibe], self.now, 30),
             width=92,
         )
         lines = output.splitlines()
-        for name in ("Codex", "Claude", "Antigravity", "Cursor", "Mistral"):
+        for name in ("Codex", "Claude", "Antigravity", "Mistral"):
             self.assertEqual(output.count(name), 1)
 
         first_panel_line = next(index for index, line in enumerate(lines) if line.startswith("╭"))
@@ -2502,29 +2319,6 @@ class RenderJsonTests(unittest.TestCase):
         for entry in payload["providers"]:
             self.assertNotIn("debug_detail", entry)
 
-    def test_render_json_excludes_cursor_dollar_meter_field(self) -> None:
-        """--json keeps Cursor's two real usage pools; drops the dollar meter."""
-        now = datetime(2026, 3, 14, 8, 22, 30)
-        cursor = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "credit_percent_left": 82.5,
-                "auto_percent_used": 6.6,
-                "api_percent_used": 1.5,
-                "session_token": "must-not-leak",
-            },
-        )
-
-        payload = json.loads(render_json([cursor], now))
-        data = payload["providers"][0]["data"]
-
-        self.assertNotIn("credit_percent_left", data)
-        self.assertEqual(data["auto_percent_used"], 6.6)
-        self.assertEqual(data["api_percent_used"], 1.5)
-        self.assertNotIn("session_token", data)
-
 
 class SharedLabelAlignmentTests(unittest.TestCase):
     """Verify that all windowed providers use the same label pipeline."""
@@ -2770,16 +2564,16 @@ class AuthFixFooterTests(unittest.TestCase):
     def test_footer_multiple_fix_hints_in_order(self) -> None:
         snaps = [
             ProviderSnapshot(name="Antigravity", ok=False, source="api", error="auth failed"),
-            ProviderSnapshot(name="Cursor", ok=False, source="api", error="login required"),
+            ProviderSnapshot(name="Copilot", ok=False, source="api", error="login required"),
         ]
         fix_actions = {
-            "1": ("Cursor", "browser", "https://cursor.sh"),
+            "1": ("Copilot", "cli", "gh auth login"),
             "2": ("Antigravity", "cli", "agy"),
         }
         dashboard = build_dashboard(snaps, self.now, 30, fix_actions=fix_actions)
         output = _capture(dashboard, width=100)
         self.assertIn("[1]", output)
-        self.assertIn("fix Cursor", output)
+        self.assertIn("fix Copilot", output)
         self.assertIn("[2]", output)
         self.assertIn("fix Antigravity", output)
 
@@ -2827,41 +2621,6 @@ class CompactModeTests(unittest.TestCase):
     def test_compact_window_parts_error_snapshot_returns_empty(self) -> None:
         snap = ProviderSnapshot(name="Codex", ok=False, source="cli", error="timeout")
         self.assertEqual(_compact_window_parts(snap, self.now), [])
-
-    def test_compact_window_parts_cursor_converts_used_to_remaining(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "auto_percent_used": 6.6,
-                "api_percent_used": 1.5,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 2)
-        labels = {part.split(":")[0] for part, _ in result}
-        self.assertEqual(labels, {"ac", "ap"})
-        for text, style in result:
-            self.assertIn(style, ("text.green", "text.red", "text.yellow", "text.muted"))
-
-    def test_compact_window_parts_cursor_missing_percent_skipped(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "api_percent_used": 1.5,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 1)
-        self.assertIn("ap:", result[0][0])
-        self.assertNotIn("ac:", result[0][0])
 
     def test_compact_window_parts_vibe_usage_to_remaining(self) -> None:
         snap = ProviderSnapshot(
@@ -2917,24 +2676,6 @@ class CompactModeTests(unittest.TestCase):
         texts = [text for text, _ in result]
         self.assertIn("5h:5.5%", texts[0])
         self.assertIn("1w:91%", texts[1])
-
-    def test_compact_window_parts_cursor_fractional_below_ten(self) -> None:
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=True,
-            source="api",
-            data={
-                "auto_percent_used": 94.5,
-                "api_percent_used": 1.5,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        texts = [text for text, _ in result]
-        self.assertEqual(len(result), 2)
-        self.assertTrue(any("ac:5.5%" in text for text in texts))
-        self.assertTrue(any("ap:98%" in text for text in texts))
 
     def test_compact_window_parts_vibe_fractional_below_ten(self) -> None:
         snap = ProviderSnapshot(
@@ -3486,7 +3227,7 @@ class ExtractDepletedResetStrTests(unittest.TestCase):
             name="CustomProvider",
             ok=True,
             source="api",
-            data={"billing_cycle_end": "2026-04-01"},
+            data={"weekly_reset_at": "2026-04-01"},
         )
         self.assertEqual(_extract_depleted_reset_str(snap, self.now), "2026-04-01")
 
@@ -3729,7 +3470,7 @@ class DynamicMicroDepletedPairTests(unittest.TestCase):
             data={"premium_percent_left": 0.0, "premium_reset": "Resets Apr 01"},
         )
         snap2 = ProviderSnapshot(
-            name="Cursor",
+            name="Codex",
             ok=True,
             source="http",
             data={"five_hour_percent_left": 0.0, "five_hour_reset_at": "in 3h37m30s"},
@@ -3737,7 +3478,7 @@ class DynamicMicroDepletedPairTests(unittest.TestCase):
         pair = DynamicMicroDepletedPair(snap1, snap2, self.now)
         output = _capture(pair, width=50)
         self.assertIn("Copilot", output)
-        self.assertIn("Cursor", output)
+        self.assertIn("Codex", output)
         self.assertIn("0% until Apr 01", output)
         self.assertIn("0% until 11:59", output)
 
@@ -3832,13 +3573,8 @@ class ProviderCreditHelpersTests(unittest.TestCase):
             _provider_credit_entry("Claude", {"credit_balance": 87.75}),
             ("Credit", "$87.75"),
         )
-        self.assertEqual(
-            _provider_credit_entry("Cursor", {"credit_balance": 5.0}),
-            ("Credit", "$5.00"),
-        )
         self.assertIsNone(_provider_credit_entry("Codex", {"zen_credit": 12.345}))
         self.assertIsNone(_provider_credit_entry("Claude", {"credits": 500}))
-        self.assertIsNone(_provider_credit_entry("Cursor", {"credits": 500}))
         self.assertIsNone(_provider_credit_entry("OpenCode Go", {"credits": 500}))
         self.assertIsNone(_provider_credit_entry("Vibe", {"credit_balance": 10.0}))
         self.assertIsNone(_provider_credit_entry("Copilot", {"credit_balance": 10.0}))

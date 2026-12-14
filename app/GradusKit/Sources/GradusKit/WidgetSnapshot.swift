@@ -26,8 +26,6 @@ public func normalizedWidgetWindowLabel(for id: String) -> String {
         "weekly": "Weekly",
         "monthly": "Monthly",
         "premium": "Monthly",
-        "ac": "Auto",
-        "ap": "API",
         "cg5": "5 Hour (CG)",
         "cg1w": "Weekly (CG)",
         "cg_five_hour": "5 Hour (CG)",

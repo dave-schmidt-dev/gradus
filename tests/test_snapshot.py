@@ -363,19 +363,18 @@ class TestAllowlist(unittest.TestCase):
 
     def test_project_data_drops_all_identity_fields(self) -> None:
         """project_data drops every non-usage/identity field."""
-        cursor = _ps(
-            "Cursor",
+        vibe = _ps(
+            "Vibe",
             True,
             data={
-                "auto_percent_used": 20.0,
-                "api_percent_used": 30.0,
+                "usage_percent": 20.0,
                 "plan_name": "Pro",
                 "session_token": "tok_abc",
                 "cookie": "sid=xyz",
             },
         )
-        projected = snap.project_data(cursor)
-        self.assertEqual(projected, {"auto_percent_used": 20.0, "api_percent_used": 30.0})
+        projected = snap.project_data(vibe)
+        self.assertEqual(projected, {"usage_percent": 20.0})
 
     def test_opencode_projection_keeps_only_zen_credit_not_workspace_metadata(self) -> None:
         opencode = _ps(
@@ -389,66 +388,6 @@ class TestAllowlist(unittest.TestCase):
             },
         )
         self.assertEqual(snap.project_data(opencode), {"zen_credit": 12.345})
-
-    def test_cursor_on_demand_headroom_is_projected_as_credit(self) -> None:
-        """The router projects on-demand headroom separately from usage pools.
-
-        ``credit_percent_left`` remains internal because it is not a usage
-        pool. On-demand cents are normalized to ``credit_balance`` for
-        optional supplemental text, while the two real per-pool usage fields
-        remain.
-        """
-        cursor = _ps(
-            "Cursor",
-            True,
-            data={
-                "credit_percent_left": 55.0,
-                "auto_percent_used": 20.0,
-                "api_percent_used": 30.0,
-                "remaining_cents": 500,
-                "limit_cents": 1_000,
-                "on_demand_limit_cents": 5_000,
-                "on_demand_used_cents": 1_250,
-            },
-        )
-        self.assertEqual(
-            snap.project_data(cursor),
-            {
-                "auto_percent_used": 20.0,
-                "api_percent_used": 30.0,
-                "credit_balance": 37.5,
-            },
-        )
-
-    def test_cursor_included_plan_remaining_is_never_credit(self) -> None:
-        cursor = _ps("Cursor", True, data={"remaining_cents": 1_041, "limit_cents": 2_000})
-        self.assertNotIn("credit_balance", snap.project_data(cursor))
-
-    def test_cursor_on_demand_overspend_clamps_to_zero(self) -> None:
-        cursor = _ps(
-            "Cursor",
-            True,
-            data={"on_demand_limit_cents": 1_000, "on_demand_used_cents": 1_500},
-        )
-        self.assertEqual(snap.project_data(cursor)["credit_balance"], 0.0)
-
-    def test_invalid_cursor_on_demand_values_are_not_projected(self) -> None:
-        for value in (0, -1, float("inf"), "500", True, None):
-            with self.subTest(limit=value):
-                cursor = _ps(
-                    "Cursor",
-                    True,
-                    data={"on_demand_limit_cents": value, "on_demand_used_cents": 0},
-                )
-                self.assertNotIn("credit_balance", snap.project_data(cursor))
-        for value in (-1, float("nan"), "5", True, None):
-            with self.subTest(used=value):
-                cursor = _ps(
-                    "Cursor",
-                    True,
-                    data={"on_demand_limit_cents": 1_000, "on_demand_used_cents": value},
-                )
-                self.assertNotIn("credit_balance", snap.project_data(cursor))
 
     def test_claude_credit_balance_is_allowlisted(self) -> None:
         claude = _ps("Claude", True, data={"credit_balance": 87.75})
@@ -647,17 +586,6 @@ class TestWarningPredicate(unittest.TestCase):
         self.assertFalse(snap.window_warns({"percent_left": 1.0, "pace_delta": 0.02}))
         self.assertTrue(snap.window_warns({"percent_left": 1.0, "pace_delta": None}))
 
-    def test_cursor_warning_windows_are_v2_capable_but_not_v1_persisted(self) -> None:
-        cursor = _ps(
-            "Cursor",
-            True,
-            data={"auto_percent_used": 100, "credit_percent_left": 0, "api_percent_used": 100},
-        )
-        self.assertEqual(snap.warning_window_ids(cursor, NOW), ("ac", "ap"))
-        self.assertEqual(
-            [window["id"] for window in snap.build_windows(cursor, NOW)], ["billing_cycle"]
-        )
-
     def test_antigravity_cg_warning_windows_are_interactive_only(self) -> None:
         """C+G quota alerts never enter v1/v2 router projections (INV-1, INV-5)."""
         antigravity = _ps(
@@ -791,35 +719,6 @@ class TestBuildWindows(unittest.TestCase):
                     window["pace_delta"], snap.pace_delta(50.0, target, 168 * 3600.0, now)
                 )
 
-    def test_cursor_full_precision_mixed_tz(self) -> None:
-        """Cursor v1 has one billing cycle from remaining credit percentage."""
-        cursor = _ps(
-            "Cursor",
-            True,
-            data={
-                "credit_percent_left": 60.0,
-                "auto_percent_used": 10.0,
-                "api_percent_used": 25.0,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        windows = snap.build_windows(cursor, NOW)
-        self.assertEqual(len(windows), 1)
-        (window,) = windows
-        self.assertEqual(window["id"], "billing_cycle")
-        self.assertEqual(window["percent_left"], 60.0)
-        self.assertIsInstance(window["window_hours"], float)
-        self.assertGreater(window["window_hours"], 0.0)
-        self.assertIsInstance(window["pace_delta"], float)
-
-    def test_cursor_omits_missing_or_invalid_credit_percentage(self) -> None:
-        """Cursor v1 never emits a billing window with null percent_left."""
-        for value in (None, "60", True, False, math.nan, math.inf, -1.0, 100.1, object()):
-            with self.subTest(value=repr(value)):
-                cursor = _ps("Cursor", True, data={"credit_percent_left": value})
-                self.assertEqual(snap.build_windows(cursor, NOW), [])
-
     def test_session_windows_omit_boolean_percentages(self) -> None:
         codex = _ps("Codex", True, data={"five_hour_percent_left": True})
         self.assertEqual(snap.build_windows(codex, NOW), [])
@@ -844,20 +743,20 @@ class TestBuildWindows(unittest.TestCase):
 
     def test_malformed_boundary_keeps_capacity_without_pace_metadata(self) -> None:
         """Malformed billing dates omit only pacing metadata, not capacity."""
-        cursor = _ps(
-            "Cursor",
+        vibe = _ps(
+            "Vibe",
             True,
             data={
-                "credit_percent_left": 50.0,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "not-a-date",
+                "usage_percent": 50.0,
+                "start_date": "2026-03-01T00:00:00",
+                "end_date": "not-a-date",
             },
         )
         self.assertEqual(
-            snap.build_windows(cursor, NOW),
+            snap.build_windows(vibe, NOW),
             [
                 {
-                    "id": "billing_cycle",
+                    "id": "api_billing",
                     "percent_left": 50.0,
                     "reset_iso": None,
                     "window_hours": None,
@@ -865,22 +764,6 @@ class TestBuildWindows(unittest.TestCase):
                 }
             ],
         )
-
-    def test_malformed_cursor_dates_do_not_suppress_depleted_sibling_warning_pools(self) -> None:
-        cursor = _ps(
-            "Cursor",
-            True,
-            data={
-                "auto_percent_used": 100,
-                "api_percent_used": 100,
-                "billing_cycle_start": "not-a-date",
-                "billing_cycle_end_iso": "also-not-a-date",
-            },
-        )
-        windows = snap.normalized_warning_windows(cursor, NOW)
-        self.assertEqual([window["id"] for window in windows], ["ac", "ap"])
-        self.assertTrue(all(window["pace_delta"] is None for window in windows))
-        self.assertEqual(snap.warning_window_ids(cursor, NOW), ("ac", "ap"))
 
     def test_build_windows_reset_iso_parse_and_null(self) -> None:
         """Session reset parses to ISO; unparseable human reset -> None."""
@@ -1015,17 +898,6 @@ class TestPayloadSchema(unittest.TestCase):
                     "weekly_reset": "in 5d",
                 },
             ),
-            _ps(
-                "Cursor",
-                True,
-                data={
-                    "credit_percent_left": 45.0,
-                    "auto_percent_used": 20.0,
-                    "api_percent_used": 30.0,
-                    "billing_cycle_start": "2026-03-01T00:00:00",
-                    "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-                },
-            ),
         ]
         payload = snap.build_snapshot_payload(snapshots, NOW)
         self.assertEqual(payload["schema_version"], 1)
@@ -1035,16 +907,7 @@ class TestPayloadSchema(unittest.TestCase):
 
         names = [p["name"] for p in payload["providers"]]
         self.assertEqual(tuple(names), snap.CANONICAL_PROVIDERS())
-        self.assertEqual(len(payload["providers"]), 8)
-
-        cursor = next(entry for entry in payload["providers"] if entry["name"] == "Cursor")
-        self.assertIn("auto_percent_used", cursor["data"])
-        self.assertIn("api_percent_used", cursor["data"])
-        self.assertNotIn("credit_percent_left", cursor["data"])
-        self.assertEqual(
-            {window["id"]: window["percent_left"] for window in cursor["windows"]},
-            {"billing_cycle": 45.0},
-        )
+        self.assertEqual(len(payload["providers"]), 7)
 
         for entry in payload["providers"]:
             for key in ("name", "ok", "error", "windows", "data", "observed_at"):
@@ -1085,37 +948,6 @@ class TestPayloadSchema(unittest.TestCase):
         self.assertIsNotNone(t1.tzinfo)
         self.assertIsNotNone(t2.tzinfo)
         self.assertLess(t1, t2)
-
-    def test_v2_cursor_windows_are_independent_and_numeric(self) -> None:
-        """V2 publishes only available Cursor pools; v1 remains unchanged."""
-        cursor = _ps(
-            "Cursor",
-            True,
-            data={
-                "auto_percent_used": 20,
-                "api_percent_used": None,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        v1 = snap.build_snapshot_payload([cursor], NOW)
-        v2 = snap.build_snapshot_v2_payload([cursor], NOW)
-        self.assertEqual(v1["schema_version"], 1)
-        self.assertEqual(v2["schema_version"], 2)
-        v1_cursor = next(entry for entry in v1["providers"] if entry["name"] == "Cursor")
-        v2_cursor = next(entry for entry in v2["providers"] if entry["name"] == "Cursor")
-        self.assertEqual(v1_cursor["windows"], [])
-        self.assertEqual(
-            [(window["id"], window["percent_left"]) for window in v2_cursor["windows"]],
-            [("ac", 80.0)],
-        )
-
-    def test_v2_non_cursor_windows_match_v1(self) -> None:
-        """The parallel schema changes only Cursor's window projection."""
-        codex = _ps("Codex", True, data={"five_hour_percent_left": 75})
-        v1 = snap.build_snapshot_payload([codex], NOW)
-        v2 = snap.build_snapshot_v2_payload([codex], NOW)
-        self.assertEqual(v1["providers"][0], v2["providers"][0])
 
     def test_v2_antigravity_claude_entry_from_same_probe(self) -> None:
         """Schema v2 surfaces the third-party bucket as its own entry (A.1).
@@ -1173,12 +1005,12 @@ class TestPayloadSchema(unittest.TestCase):
         self.assertIsNotNone(windows["weekly"]["reset_iso"])
 
     def test_v1_antigravity_has_no_synthetic_claude_entry(self) -> None:
-        """The synthetic entry is schema-v2 only; v1 keeps its 8-entry shape."""
+        """The synthetic entry is schema-v2 only; v1 keeps its 7-entry shape."""
         antigravity = _ps("Antigravity", True, data={"five_hour_percent_left": 90})
         v1 = snap.build_snapshot_payload([antigravity], NOW)
         names = [entry["name"] for entry in v1["providers"]]
         self.assertEqual(tuple(names), snap.CANONICAL_PROVIDERS())
-        self.assertEqual(len(v1["providers"]), 8)
+        self.assertEqual(len(v1["providers"]), 7)
         self.assertNotIn("Antigravity (Claude)", names)
 
     def test_v2_antigravity_claude_disabled_when_not_enabled(self) -> None:
@@ -1298,14 +1130,14 @@ class TestPayloadSchema(unittest.TestCase):
                         self.assertFalse(entry["ok"])
                         self.assertEqual(entry["error"], "network error")
 
-    def test_v2_payload_has_nine_entries_in_canonical_order(self) -> None:
-        """v2 publishes 9 entries: 8 primaries plus the Antigravity (Claude)
+    def test_v2_payload_has_eight_entries_in_canonical_order(self) -> None:
+        """v2 publishes 8 entries: 7 primaries plus the Antigravity (Claude)
         synthetic, immediately following the primary it was synthesized from.
         """
         snapshots = [_ps(name, True, data={}) for name in snap.CANONICAL_PROVIDERS()]
         v2 = snap.build_snapshot_v2_payload(snapshots, NOW)
         names = [entry["name"] for entry in v2["providers"]]
-        self.assertEqual(len(names), 9)
+        self.assertEqual(len(names), 8)
         self.assertEqual(
             names,
             [
@@ -1314,7 +1146,6 @@ class TestPayloadSchema(unittest.TestCase):
                 "Antigravity",
                 "Antigravity (Claude)",
                 "Copilot",
-                "Cursor",
                 "OpenCode Go",
                 "Vibe",
                 "Vibe Code",
@@ -1510,41 +1341,6 @@ class TestTransientMerge(unittest.TestCase):
         codex = next(p for p in prior["providers"] if p["name"] == "Codex")
         self.assertEqual(codex["observed_at"], prior["updated_at"])
 
-    def test_cursor_typed_unavailable_drops_recent_legacy_reading_in_both_schemas(self) -> None:
-        """An expired Cursor session must not retain a previously healthy read."""
-        legacy = _ps(
-            "Cursor",
-            True,
-            data={
-                "credit_percent_left": 45.0,
-                "auto_percent_used": 20.0,
-                "api_percent_used": 30.0,
-                "billing_cycle_start": "2026-03-01T00:00:00",
-                "billing_cycle_end_iso": "2026-04-01T00:00:00+00:00",
-            },
-        )
-
-        class _Expired:
-            def fetch(self) -> None:
-                raise ProbeFailure("Cursor session expired: run `cursor-agent login`", "")
-
-            def close(self) -> None:
-                pass
-
-        unavailable = fetch_provider_snapshot("Cursor", _Expired(), debug=False)
-        self.assertFalse(unavailable.ok)
-        self.assertIn("run `cursor-agent login`", unavailable.error or "")
-
-        for builder in (snap.build_snapshot_payload, snap.build_snapshot_v2_payload):
-            with self.subTest(schema=builder.__name__):
-                prior = builder([legacy], NOW - timedelta(seconds=100))
-                current = builder([unavailable], NOW, prior=prior)
-                cursor = next(entry for entry in current["providers"] if entry["name"] == "Cursor")
-                self.assertFalse(cursor["ok"])
-                self.assertEqual(cursor["windows"], [])
-                self.assertEqual(cursor["data"], {})
-                self.assertIsNone(cursor["observed_at"])
-
     def test_carry_forward_preserves_original_observed_at_across_multiple_hops(
         self,
     ) -> None:
@@ -1671,85 +1467,6 @@ class TestTransientMerge(unittest.TestCase):
                         "observed_at"
                     ],
                 )
-
-    def test_transient_cursor_rejects_legacy_malformed_prior(self) -> None:
-        """Cursor must not retain pre-v1-shape windows or raw pool metadata."""
-        prior = {
-            "schema_version": 1,
-            "updated_at": snap.local_iso(NOW - timedelta(seconds=100)),
-            "providers": [
-                {
-                    "name": "Cursor",
-                    "ok": True,
-                    "error": None,
-                    "windows": [
-                        {
-                            "id": "ac",
-                            "percent_left": None,
-                            "reset_iso": None,
-                            "window_hours": None,
-                            "pace_delta": None,
-                        },
-                        {
-                            "id": "ap",
-                            "percent_left": "45",
-                            "reset_iso": None,
-                            "window_hours": None,
-                            "pace_delta": None,
-                        },
-                    ],
-                    "data": {
-                        "credit_percent_left": 45.0,
-                        "auto_percent_used": 20.0,
-                        "api_percent_used": 30.0,
-                    },
-                }
-            ],
-        }
-        failing = _ps("Cursor", False, error="network error")
-        payload = snap.build_snapshot_payload([failing], NOW, prior=prior)
-        cursor = next(p for p in payload["providers"] if p["name"] == "Cursor")
-        self.assertFalse(cursor["ok"])
-        self.assertEqual(cursor["windows"], [])
-        self.assertEqual(cursor["data"], {})
-
-    def test_transient_v2_cursor_rejects_pre_fix_dollar_meter_prior(self) -> None:
-        """A v2 prior written before the 2026-07-16 ap-source fix must not crash.
-
-        Before the fix, ``ap``'s persisted ``data`` was keyed by
-        ``credit_percent_left`` (the dollar meter, now removed from
-        SAFE_DATA_KEYS). On-disk history from before the fix can therefore
-        contain that stale key under the still-current ``ap`` window ID.
-        Retention must reject it via the SAFE_DATA_KEYS check (not crash),
-        and the provider must cleanly fall back to an empty entry.
-        """
-        prior = {
-            "schema_version": 2,
-            "updated_at": snap.local_iso(NOW - timedelta(seconds=100)),
-            "providers": [
-                {
-                    "name": "Cursor",
-                    "ok": True,
-                    "error": None,
-                    "windows": [
-                        {
-                            "id": "ap",
-                            "percent_left": 82.0,
-                            "reset_iso": None,
-                            "window_hours": None,
-                            "pace_delta": None,
-                        },
-                    ],
-                    "data": {"credit_percent_left": 82.0},
-                }
-            ],
-        }
-        failing = _ps("Cursor", False, error="network error")
-        payload = snap.build_snapshot_v2_payload([failing], NOW, prior=prior)
-        cursor = next(p for p in payload["providers"] if p["name"] == "Cursor")
-        self.assertFalse(cursor["ok"])
-        self.assertEqual(cursor["windows"], [])
-        self.assertEqual(cursor["data"], {})
 
     def test_transient_antigravity_rejects_cg_prior_windows(self) -> None:
         """Router snapshots never retain C+G windows from a transient prior."""
@@ -2034,19 +1751,7 @@ class TestConsistencyGuard(unittest.TestCase):
                 self.assertEqual(spec_win.reset_key, render_win.reset_key)
                 self.assertEqual(spec_win.window_hours, render_win.window_hours)
 
-        # Cursor / Vibe are absent from PROVIDER_RENDER_SPECS. Cursor's
-        # router contract remains independent from the TUI's two-pool rows.
-        cursor_windows = snap.WINDOW_SPECS["Cursor"]
-        self.assertEqual(
-            [(window.window_id, window.percent_key, window.normalize) for window in cursor_windows],
-            [
-                ("billing_cycle", "credit_percent_left", "remaining"),
-            ],
-        )
-        for cursor_win in cursor_windows:
-            self.assertEqual(cursor_win.start_key, "billing_cycle_start")
-            self.assertEqual(cursor_win.end_key, "billing_cycle_end_iso")
-
+        # Vibe is absent from PROVIDER_RENDER_SPECS.
         (vibe_win,) = snap.WINDOW_SPECS["Vibe"]
         self.assertEqual(vibe_win.percent_key, "usage_percent")
         self.assertEqual(vibe_win.start_key, "start_date")
@@ -2157,11 +1862,11 @@ class TestAtomicWrite(unittest.TestCase):
     def test_project_data_drops_nonfinite_allowlisted_values(self) -> None:
         """Bad source metadata cannot poison an otherwise valid payload."""
         provider = _ps(
-            "Cursor",
+            "Vibe",
             True,
-            data={"auto_percent_used": float("nan"), "billing_cycle_end": "2026-04-01"},
+            data={"usage_percent": float("nan"), "end_date": "2026-04-01"},
         )
-        self.assertEqual(snap.project_data(provider), {"billing_cycle_end": "2026-04-01"})
+        self.assertEqual(snap.project_data(provider), {"end_date": "2026-04-01"})
 
 
 class TestCopilotParity(unittest.TestCase):

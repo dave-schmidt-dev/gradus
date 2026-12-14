@@ -156,7 +156,7 @@ func makeDensityViewModel(providers: [ProviderStatus], test: String = #function)
     // INV-3 violations are dropped, not drawn as an `unknown`-colored row --
     // at this density a muted row reads as a spent pool, not as missing data.
     let withInvalid = ProviderDensityCard(
-        provider: provider("cursor", windows: [window("api", 150), window("auto", 40)]),
+        provider: provider("copilot", windows: [window("api", 150), window("auto", 40)]),
         now: fixedNow
     )
     #expect(withInvalid.visibleWindows.map(\.id) == ["auto"])
@@ -181,9 +181,6 @@ func makeDensityViewModel(providers: [ProviderStatus], test: String = #function)
 
     let codex = provider("codex", windows: [], data: ["credits": .double(2500)])
     #expect(ProviderDensityCard(provider: codex, now: fixedNow).creditSummary == "Credits 2,500")
-
-    let cursor = provider("cursor", windows: [], data: ["credit_balance": .double(5)])
-    #expect(ProviderDensityCard(provider: cursor, now: fixedNow).creditSummary == "Credit $5.00")
 
     let claude = provider("claude", windows: [], data: ["credit_balance": .double(87.75)])
     #expect(ProviderDensityCard(provider: claude, now: fixedNow).creditSummary == "Credit $87.75")
@@ -313,8 +310,8 @@ private func assertRowBalancedFramesMatchMeasuredContent(
 @MainActor
 @Test func fullFixturePinsPortraitLandscapeMeasurementsAndLargeText() {
     let providers = fullProviderSet()
-    #expect(providers.count == 8)
-    #expect(providers.reduce(0) { $0 + $1.windows.count } == 14)
+    #expect(providers.count == 7)
+    #expect(providers.reduce(0) { $0 + $1.windows.count } == 12)
 
     let standard = DashboardDensity.standard.metrics
     let solverMetrics = DashboardDensity.compact.metrics
@@ -362,8 +359,8 @@ private func assertRowBalancedFramesMatchMeasuredContent(
     let expectedProviderNames = Set(providers.map(\.providerName))
     #expect(Set(iPhone.semanticProviderWindowSet.map(\.providerName)) == expectedProviderNames)
     #expect(Set(iPad.semanticProviderWindowSet.map(\.providerName)) == expectedProviderNames)
-    #expect(iPhone.semanticProviderWindowSet.count == 8)
-    #expect(iPhone.semanticProviderWindowSet.reduce(0) { $0 + $1.windowIDs.count } == 14)
+    #expect(iPhone.semanticProviderWindowSet.count == 7)
+    #expect(iPhone.semanticProviderWindowSet.reduce(0) { $0 + $1.windowIDs.count } == 12)
     #expect(iPhone.semanticProviderWindowSet == iPad.semanticProviderWindowSet)
 
     // Production's one-column frame model is compared with the explicit

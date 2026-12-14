@@ -30,7 +30,7 @@ FIXTURE_COUNTS = {
             _IOS_TESTS / "DensityLayoutSnapshotTests.swift",
             _IOS_TESTS / "DensityLayoutSnapshotFixtures.swift",
         ),
-        14,
+        12,
     ),
     "settings": ((_IOS_TESTS / "SettingsViewSnapshotTests.swift",), 1),
 }
@@ -91,7 +91,7 @@ def test_snapshot_fixture_window_ids_are_registered_and_extracted() -> None:
 
 def test_snapshot_fixture_extractor_rejects_under_matching() -> None:
     paths, expected_count = FIXTURE_COUNTS["density-layout"]
-    source = suite_source(paths).replace('w("ap",', 'not_a_window("ap",', 1)
+    source = suite_source(paths).replace('w("weekly",', 'not_a_window("weekly",', 1)
     try:
         validate_fixture_source(source, expected_count)
     except AssertionError:
@@ -100,7 +100,7 @@ def test_snapshot_fixture_extractor_rejects_under_matching() -> None:
 
 
 def test_snapshot_fixture_extractor_rejects_over_matching() -> None:
-    source = 'let provider = w("cursor", 0, -0.1, nil)'
+    source = 'let provider = w("codex", 0, -0.1, nil)'
     try:
         validate_fixture_source(source, 1)
     except AssertionError:

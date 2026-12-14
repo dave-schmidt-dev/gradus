@@ -18,8 +18,8 @@ private func status(_ name: String, ok: Bool = true) -> ProviderStatus {
 }
 
 @Test func uniquedByProviderNameLeavesUniqueListsUnchanged() {
-    let input = [status("codex"), status("cursor")]
+    let input = [status("codex"), status("copilot")]
 
-    #expect(input.uniquedByProviderName().map(\.providerName) == ["codex", "cursor"])
+    #expect(input.uniquedByProviderName().map(\.providerName) == ["codex", "copilot"])
     #expect([ProviderStatus]().uniquedByProviderName().isEmpty)
 }

@@ -10,8 +10,8 @@ public enum MistralMerge {
     static let apiEntryName = "Vibe"
     static let codeEntryName = "Vibe Code"
     public static let apiWindowID = "api_billing"
-    /// The monitor's `billing_cycle` id is shared with Cursor, whose label is
-    /// "Monthly"; the merged card renames it so it can be labelled "Vibe".
+    /// The monitor's generic `billing_cycle` id is labelled "Monthly"; the
+    /// merged card renames it so it can be labelled "Vibe".
     public static let codeWindowID = "vibe_billing"
 
     /// Replaces the two Mistral entries with one merged entry, in the position

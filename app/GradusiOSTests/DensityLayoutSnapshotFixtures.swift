@@ -14,7 +14,7 @@ import Testing
 let densityLayoutFixedNow = Date(timeIntervalSince1970: 1_785_000_000)
 
 /// Every provider in David's actual set, with the window shape each really
-/// has (Cursor two pools, Antigravity's split Gemini/Claude quotas, Copilot
+/// has (Antigravity's split Gemini/Claude quotas, Copilot
 /// monthly, Vibe on a monthly bucket).
 @MainActor
 func fullProviderSet() -> [ProviderStatus] {
@@ -51,13 +51,6 @@ func fullProviderSet() -> [ProviderStatus] {
         p("antigravity-claude", "Antigravity (Claude)", [
             w("five_hour", 100, 0.28, "2026-07-25T15:24:00-04:00"),
             w("weekly", 0, -0.60, "2026-07-25T13:26:00-04:00")
-        ]),
-        // Cursor's real schema-v2 pool ids are "ap"/"ac", not "api"/"auto" --
-        // see ProviderWindowLabel. Using the wrong ids here would have quietly
-        // exercised the raw-id fallback instead of the real label mapping.
-        p("cursor", "Cursor", [
-            w("ap", 0, -0.55, "2026-08-12T07:46:00-04:00"),
-            w("ac", 0, -0.55, "2026-08-12T07:46:00-04:00")
         ])
     ]
 }

@@ -79,7 +79,6 @@ THEME = Theme(
         "accent.claude": "color(219)",
         "accent.gemini": "color(80)",
         "accent.copilot": "color(117)",
-        "accent.cursor": "color(214)",
         "accent.vibe": "color(208)",
         "accent.opencode": "color(150)",
     }
@@ -552,7 +551,7 @@ def _provider_is_empty(snapshot: ProviderSnapshot, now: datetime) -> bool:
         str(window["id"]) for window in windows if percent_is_depleted(window["percent_left"])
     }
     available = {str(window["id"]) for window in windows}
-    if name in ("Cursor", MISTRAL_NAME):
+    if name == MISTRAL_NAME:
         return bool(available) and depleted == available
     return bool(depleted)
 
@@ -654,7 +653,6 @@ ACCENT_STYLES: dict[str, str] = {
     "Claude": "accent.claude",
     "Gemini": "accent.gemini",
     "Copilot": "accent.copilot",
-    "Cursor": "accent.cursor",
     "Vibe": "accent.vibe",
     "Vibe Code": "accent.vibe",
     "Mistral": "accent.vibe",
@@ -1008,16 +1006,14 @@ def build_provider_panel(
     elif base_name == "Copilot":
         body = ResponsiveProviderBody()
         _add_copilot_rows(body, snapshot.data, now)
-    elif spec is None and base_name not in {"Cursor", MISTRAL_NAME, *MISTRAL_ENTRY_NAMES}:
+    elif spec is None and base_name not in {MISTRAL_NAME, *MISTRAL_ENTRY_NAMES}:
         # Generic status cards have no usage bar. Their two-column layout is
         # intentionally separate from the normal usage-row allocator.
         body = GenericProviderBody()
         _add_generic_rows(body, snapshot.data, snapshot.source)
     else:
         body = ResponsiveProviderBody()
-        if base_name == "Cursor":
-            _add_cursor_rows(body, snapshot.data, now)
-        elif base_name == MISTRAL_NAME:
+        if base_name == MISTRAL_NAME:
             _add_mistral_rows(body, snapshot.data, now)
         elif base_name in MISTRAL_ENTRY_NAMES:
             _add_vibe_rows(body, snapshot.data, now)
@@ -1143,7 +1139,7 @@ def _provider_credit_entry(name: str, data: dict[str, object] | None) -> tuple[s
     if "codex" in lower_name:
         credits = _codex_credits_text(data.get("credits"))
         return ("Credits", credits) if credits else None
-    if "claude" in lower_name or "cursor" in lower_name:
+    if "claude" in lower_name:
         balance = _dollar_credit_text(data.get("credit_balance"))
         return ("Credit", balance) if balance else None
     return None
@@ -1253,11 +1249,6 @@ def _add_empty_view(table: Table, snapshot: ProviderSnapshot, now: datetime) -> 
                 # show that pool's blocking reset so the user knows when
                 # they can work again.
                 _row(window.session_label, blocking_reset_by_key[window.percent_key])
-    elif name == "Cursor":
-        reset_value = data.get("billing_cycle_end")
-        reset_str = str(reset_value) if isinstance(reset_value, str) else None
-        for window in normalized_warning_windows(snapshot, now):
-            _row(str(window["id"]), reset_str)
     elif name in MISTRAL_ENTRY_NAMES:
         reset_value = data.get("reset_at")
         _row("mo", str(reset_value) if isinstance(reset_value, str) else None)
@@ -1299,54 +1290,6 @@ def _add_copilot_rows(table: Table, data: dict[str, object], now: datetime) -> N
         Text(reset_display, style="text.cyan"),
         PaceLabel(pace_text),
     )
-
-
-def _add_cursor_rows(table: Table, data: dict[str, object], now: datetime) -> None:
-    """Add Cursor Auto + Composer and API remaining-capacity rows."""
-    reset_value = data.get("billing_cycle_end")
-    reset_display = _format_reset_display(None if reset_value is None else str(reset_value), now)
-    start_iso = data.get("billing_cycle_start")
-    end_iso = data.get("billing_cycle_end_iso")
-    start = str(start_iso) if isinstance(start_iso, str) else None
-    end = str(end_iso) if isinstance(end_iso, str) else None
-
-    def _remaining(key: str, *, used: bool = False) -> float | None:
-        value = data.get(key)
-        if not percent_is_valid(value):
-            return None
-        percent = float(value)
-        return 100.0 - percent if used else percent
-
-    # Both rows are Cursor's two real usage pools, each reported as percent
-    # *used* and converted here to percent remaining: ``ac`` from
-    # ``auto_percent_used`` (first-party Auto + Composer) and ``ap`` from
-    # ``api_percent_used`` (the API/third-party pool). The dollar-denominated
-    # spend meter (``credit_percent_left``, from Cursor's remaining/limit
-    # cents) is intentionally NOT shown here — it's a $ budget, not a usage
-    # pool, and displaying it under "ap" previously conflated the two.
-    # ``credit_percent_left`` is still computed by the provider as internal
-    # metadata; it is simply no longer surfaced in this row loop. Row IDs
-    # stay ``ac``/``ap`` rather than ``fp``/``api`` — see the comment on
-    # WARNING_WINDOW_SPECS["Cursor"] in snapshot.py for why (INV-5 schema
-    # stability).
-    for label, key, is_used in (
-        ("ac", "auto_percent_used", True),
-        ("ap", "api_percent_used", True),
-    ):
-        percent_left = _remaining(key, used=is_used)
-        style = _style_for_signal(
-            percent_left, _billing_cycle_pace_value(percent_left, start, end, now)
-        )
-        pace_text = _billing_cycle_pace_label(percent_left, start, end, now)
-        table.add_row(
-            Text(label, style="text.muted"),
-            Text(_format_percent_value(percent_left), style=style),
-            PercentageBar(
-                percent_left, style, _expected_billing_remaining(percent_left, start, end, now)
-            ),
-            Text(reset_display, style="text.cyan"),
-            PaceLabel(pace_text),
-        )
 
 
 def _add_vibe_rows(table: Table, data: dict[str, object], now: datetime) -> None:
@@ -1589,7 +1532,6 @@ def _extract_depleted_reset_str(snapshot: ProviderSnapshot, now: datetime) -> st
         "reset_at",
         "api_reset_at",
         "vibe_reset_at",
-        "billing_cycle_end",
         "weekly_reset_at",
         "session_reset_at",
         "five_hour_reset_at",
@@ -2176,7 +2118,7 @@ def build_dashboard(
     )
 
     # Build panels — active providers first; pairs of exhausted providers are grouped
-    # into side-by-side micro cards (ratio Cursor:Copilot:Vibe = 2:1:1) at the bottom.
+    # into side-by-side micro cards (ratio Copilot:Vibe = 1:1) at the bottom.
     active_snaps = [s for s in snapshots if not _provider_is_empty(s, now)]
     exhausted_snaps = [s for s in snapshots if _provider_is_empty(s, now)]
 
@@ -2413,27 +2355,6 @@ def _compact_window_parts(snapshot: ProviderSnapshot, now: datetime) -> list[tup
         return "text.muted"
 
     spec = PROVIDER_RENDER_SPECS.get(name)
-
-    # --- Cursor (percent-used → percent-remaining, billing-cycle pace) ---
-    if spec is None and name == "Cursor":
-        data = snapshot.data
-        parts: list[tuple[str, str]] = []
-        start_iso = data.get("billing_cycle_start")
-        end_iso = data.get("billing_cycle_end_iso")
-        start = str(start_iso) if isinstance(start_iso, str) else None
-        end = str(end_iso) if isinstance(end_iso, str) else None
-        for label, key in (("ac", "auto_percent_used"), ("ap", "api_percent_used")):
-            value = data.get(key)
-            if not percent_is_valid(value):
-                continue
-            pct_left = 100.0 - float(value)
-            pace = _billing_cycle_pace_label(pct_left, start, end, now)
-            part = f"{label}:{_percent_str(pct_left)}% {_compact_pace(pace)}"
-            parts.append((part, _pace_style(part)))
-        if credit_entry := _provider_credit_entry(name, snapshot.data):
-            label, value = credit_entry
-            parts.append((f"{label}:{value}", "text.ink"))
-        return parts
 
     # --- Vibe (percent-used → percent-remaining, billing-cycle pace) ---
     if spec is None and name in MISTRAL_ENTRY_NAMES:

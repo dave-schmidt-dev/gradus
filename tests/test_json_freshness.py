@@ -103,7 +103,7 @@ class MarkUnfreshTests(unittest.TestCase):
     def test_missing_or_garbage_end_date_stays_ok(self) -> None:
         snapshots = [
             ProviderSnapshot(name="Codex", ok=True, source="snapshot"),
-            ProviderSnapshot(name="Cursor", ok=True, source="snapshot", data={}),
+            ProviderSnapshot(name="OpenCode Go", ok=True, source="snapshot", data={}),
             ProviderSnapshot(
                 name="Gemini",
                 ok=True,

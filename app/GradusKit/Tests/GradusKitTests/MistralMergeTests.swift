@@ -40,10 +40,10 @@ private func entry(
     let merged = MistralMerge.merge([
         entry("Claude"),
         entry("Vibe", windowID: "api_billing"),
-        entry("Cursor"),
+        entry("Copilot"),
         entry("Vibe Code", windowID: "billing_cycle")
     ])
-    #expect(merged.map(\.name) == ["Claude", "Mistral", "Cursor"])
+    #expect(merged.map(\.name) == ["Claude", "Mistral", "Copilot"])
 }
 
 @Test func aFailedAllowanceContributesNoWindow() {
@@ -77,7 +77,7 @@ private func entry(
 }
 
 @Test func snapshotsWithoutMistralEntriesAreUntouched() {
-    let providers = [entry("Codex"), entry("Cursor")]
+    let providers = [entry("Codex"), entry("Copilot")]
     #expect(MistralMerge.merge(providers) == providers)
 }
 

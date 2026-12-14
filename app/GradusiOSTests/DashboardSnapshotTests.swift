@@ -26,7 +26,7 @@ import XCTest
 // non-image assertions, and DashboardSnapshotFixtures.swift holds shared
 // fixtures/helpers all four draw on.
 
-/// P3/T3.3 gate: under the corrected ranking (Key decision #6), `cursor`
+/// P3/T3.3 gate: under the corrected ranking (Key decision #6), `gemini`
 /// (errored, tier 1) sorts first -- not `codex` (62%, the highest percent) --
 /// so these snapshots assert the errored provider's card renders first, with
 /// the rest of `dashboardSampleProviders()` following in ranked order. The hero tile
@@ -64,7 +64,7 @@ final class DashboardSnapshotTests: XCTestCase {
         let providers = dashboardSampleProviders()
         assertSampleProviders(providers)
         let viewModel = makeViewModel(providers: providers)
-        XCTAssertEqual(viewModel.heroProvider?.providerName, "cursor")
+        XCTAssertEqual(viewModel.heroProvider?.providerName, "gemini")
         let view = DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn)
         assertIOSSnapshot(
             of: view,
@@ -79,7 +79,7 @@ final class DashboardSnapshotTests: XCTestCase {
         let providers = dashboardSampleProviders()
         assertSampleProviders(providers)
         let viewModel = makeViewModel(providers: providers)
-        XCTAssertEqual(viewModel.heroProvider?.providerName, "cursor")
+        XCTAssertEqual(viewModel.heroProvider?.providerName, "gemini")
         let view = DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn)
         assertIOSSnapshot(
             of: view,

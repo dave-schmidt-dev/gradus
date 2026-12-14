@@ -281,17 +281,12 @@ struct MenuBarContentRoot: View {
                         data: [:], observedAt: "2026-08-10T12:00:00-04:00"
                     ),
                     ProviderEntry(
-                        name: "Cursor",
+                        name: "Copilot",
                         ok: true,
                         error: nil,
                         windows: [
                             ProviderWindow(
-                                id: "ac", percentLeft: 0,
-                                resetISO: "2026-08-31T23:59:00-04:00", windowHours: 720,
-                                paceDelta: -0.5
-                            ),
-                            ProviderWindow(
-                                id: "ap", percentLeft: 0,
+                                id: "premium", percentLeft: 0,
                                 resetISO: "2026-08-31T23:59:00-04:00", windowHours: 720,
                                 paceDelta: -0.5
                             )

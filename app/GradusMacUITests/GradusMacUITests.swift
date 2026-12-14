@@ -53,14 +53,14 @@ final class GradusMacUITests: XCTestCase {
         let codex = try requiredElement(
             descendingFrom: menuWindow, role: kAXStaticTextRole as String, title: "Codex"
         )
-        let cursor = try requiredElement(
-            descendingFrom: menuWindow, role: kAXStaticTextRole as String, title: "Cursor"
+        let copilot = try requiredElement(
+            descendingFrom: menuWindow, role: kAXStaticTextRole as String, title: "Copilot"
         )
         _ = try requiredElement(descendingFrom: menuWindow, title: "5 Hour")
         _ = try requiredElement(descendingFrom: menuWindow, title: "Weekly")
         _ = try requiredElement(descendingFrom: menuWindow, title: "Exhausted")
         _ = try requiredElement(descendingFrom: menuWindow, title: "Banked resets: Unavailable")
-        XCTAssertLessThan(try position(of: codex).y, try position(of: cursor).y)
+        XCTAssertLessThan(try position(of: codex).y, try position(of: copilot).y)
         try attachMenuFixtureScreenshot(menuWindow, ownerPID: fixture.pid)
 
         let settings = try requiredElement(

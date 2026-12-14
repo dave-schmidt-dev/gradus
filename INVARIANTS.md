@@ -57,8 +57,7 @@ rationale: Machine-readable --json and headless --write-snapshot surfaces must n
 area: ["gradus/snapshot.py"]
 gate_test: tests/test_snapshot.py::test_vibe_percent_left_is_remaining
 threshold: 3
-rationale: Vibe's usage_percent is converted from used to 100 − x at one place, as are Cursor's ac/ap
-windows. A sign flip or double-normalization would make the router route toward the MOST
+rationale: Vibe's usage_percent is converted from used to 100 − x at one place. A sign flip or double-normalization would make the router route toward the MOST
 depleted provider — the exact opposite of correct. Every emitted window's percent_left is remaining capacity.
 
 ### INV-4 — pace_delta sign and unit are canonical
@@ -80,8 +79,7 @@ rationale: The router asserts schema_version. Both versioned files always carry 
   hermes-publisher's GradusCollector as well as review-plugin; consumers reject unsupported
   schema_version, so incompatible changes to the top-level payload, provider-entry fields, or
   windows[] require a schema bump and coordinated compatibility updates in both consumer projects. Schema v1
-  remains at snapshot.json; schema v2 lives at snapshot-v2.json and publishes Cursor's Auto + Composer (ac)
-  and API (ap) pools as independent windows where v1 emits a single billing_cycle window.
+  remains at snapshot.json; schema v2 lives at snapshot-v2.json and adds the synthetic Antigravity (Claude) entry.
   Each file has a path- and schema-specific transient prior. The history envelope has an independent
   history_schema_version and is not a replacement or redirect for either router schema. Prevents silent schema
   drift that a version-asserting consumer cannot detect.
@@ -101,7 +99,7 @@ rationale: Safari-derived provider cookies are read only by the Developer-ID-sig
   and returns only credential-free success, denied, missing, or malformed state; its refresh operation reports the
   same vocabulary through its exit status alone (`CredentialBridgeExitStatus`), and the refresh agent copies that
   word, and nothing else about the bridge run, into the public status file. Claude authentication remains
-  Keychain-backed and has no Safari cache; OpenCode Go and Cursor are also Keychain-backed, reading fixed
+  Keychain-backed and has no Safari cache; OpenCode Go is also Keychain-backed, reading fixed
   generic-password items read-only with no refresh or write-back.
   Python providers consume the allowlisted bridge caches only; neither they,
   GradusMac, GradusRefreshAgent, the frozen runtime packaging, nor the launchd wrapper may read Safari, Chrome,
@@ -122,8 +120,8 @@ rationale: Safari-derived provider cookies are read only by the Developer-ID-sig
   `opencode` connection and its selected workspace. Only the official Console origin receives the access
   token; redirects are denied. Each producer cycle reloads the credential; Gradus never refreshes it,
   stores a refresh token, writes the database, or falls back to another account after a selected OAuth error.
-  Retiring the OpenCode Go and Cursor browser transports is one-way by construction: the bridge deletes any
-  legacy `cursor_token.json` or `opencode_go_cookies.json` it finds rather than reading it, so the rollback shape
+  Retiring the OpenCode Go browser transport is one-way by construction: the bridge deletes any
+  legacy `opencode_go_cookies.json` (and the retired `cursor_token.json`) it finds rather than reading it, so the rollback shape
   is a new bridge release plus a fresh Full Disk Access grant, never a flag flip on a dormant browser path.
   Automated tests stub the `security` command and never touch a live Keychain item, because identity-bound
   Keychain ACLs cannot be exercised by an unsigned test binary; live signed-Keychain validation is therefore a
@@ -315,7 +313,7 @@ rationale: GradusiOS is one artifact with one version, so a size class is a rend
 area: ["app/GradusKit/Sources/GradusKit/WarningPredicate.swift", "app/GradusKit/Sources/GradusKit/CloudKitMapping.swift", "app/Shared/ProviderRanking.swift", "app/GradusMac/ProviderEntry+Ranking.swift", "app/GradusMac/MenuProviderList.swift", "app/GradusiOS/DashboardView.swift", "app/GradusiOS/DashboardView+DenseGrid.swift", "app/GradusiOS/Components/ProviderDensityCard.swift", "app/GradusWidget/**", "app/GradusWidgetTests/**", "app/GradusMacTests/**", "app/GradusiOSTests/**", "app/test-gate.sh"]
 gate_test: app/test-gate.sh
 threshold: 3
-rationale: Full app surfaces (Mac menu, iPhone dashboard, and iPad dashboard) must retain every valid provider and window, put exhausted providers after active providers, and derive an exhausted provider's recovery reset only from depleted windows. Cursor's schema-v2 `ac` and `ap` windows are independent pools: only recognized windows with valid percentages participate, and Cursor is exhausted only when every recognized present pool is depleted. An absent sibling does not prevent exhaustion; unknown IDs and invalid percentages do not participate. Other providers retain the any-depleted-window rule. The only exceptions are the widgets: systemSmall deterministically projects one selected provider/window and systemMedium projects up to three; the device-local widget allowlist may filter only those projections. Widget filtering must never remove dashboard providers, suppress alerts, or alter cache/CloudKit data. Both widget sizes route dashboard-on-tap behavior into the full app. iOS exposes account/retry recovery as a full-screen state while the Mac exposes publish/setup recovery in its menu and Settings; both must retain an actionable unavailable state rather than presenting stale data as connected. The shared CrossSurfaceParity seam is the mutation boundary for full app surfaces: selecting one window on full app surfaces, filtering only on one platform, or deriving a reset from a healthy sibling is a contract violation. Tests exercise iPhone, iPad, and Mac fixtures with the same multi-window exhausted provider and explicit unavailable/recovery states.
+rationale: Full app surfaces (Mac menu, iPhone dashboard, and iPad dashboard) must retain every valid provider and window, put exhausted providers after active providers, and derive an exhausted provider's recovery reset only from depleted windows. The merged Mistral card's API and Vibe windows are independent pools: only recognized windows with valid percentages participate, and the card is exhausted only when every recognized present pool is depleted. An absent sibling does not prevent exhaustion; unknown IDs and invalid percentages do not participate. Other providers retain the any-depleted-window rule. The only exceptions are the widgets: systemSmall deterministically projects one selected provider/window and systemMedium projects up to three; the device-local widget allowlist may filter only those projections. Widget filtering must never remove dashboard providers, suppress alerts, or alter cache/CloudKit data. Both widget sizes route dashboard-on-tap behavior into the full app. iOS exposes account/retry recovery as a full-screen state while the Mac exposes publish/setup recovery in its menu and Settings; both must retain an actionable unavailable state rather than presenting stale data as connected. The shared CrossSurfaceParity seam is the mutation boundary for full app surfaces: selecting one window on full app surfaces, filtering only on one platform, or deriving a reset from a healthy sibling is a contract violation. Tests exercise iPhone, iPad, and Mac fixtures with the same multi-window exhausted provider and explicit unavailable/recovery states.
 
 ### INV-14 — The widget consumes an atomic, credential-free projection and performs no network, CloudKit, or credential operations
 area: ["app/GradusKit/Sources/GradusKit/WidgetSnapshot.swift", "app/GradusKit/Sources/GradusKit/WidgetSnapshotStore.swift", "app/GradusKit/Tests/GradusKitTests/WidgetSnapshotTests.swift", "app/GradusiOS/WidgetSnapshotPublisher.swift", "app/GradusWidget/**", "app/GradusWidgetTests/**"]

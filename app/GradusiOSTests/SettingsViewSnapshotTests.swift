@@ -51,8 +51,8 @@ private func sampleProviders() -> [ProviderStatus] {
             publishedAt: fixedNow
         ),
         ProviderStatus(
-            providerName: "cursor",
-            providerDisplayName: "Cursor",
+            providerName: "gemini",
+            providerDisplayName: "Gemini",
             ok: false,
             errorMessage: "transient fetch failure",
             windows: [],
@@ -126,12 +126,12 @@ private func makeViewModel(
     #expect(viewModel.availableCardColumns == 4)
 
     viewModel.showExhausted = false
-    viewModel.setProviderIncludedInWidget("cursor", included: false)
+    viewModel.setProviderIncludedInWidget("gemini", included: false)
 
     #expect(defaults.bool(forKey: DashboardViewModel.showExhaustedKey) == false)
     #expect(viewModel.showExhausted == false)
-    #expect(!viewModel.isProviderIncludedInWidget("cursor"))
-    #expect(defaults.stringArray(forKey: DashboardViewModel.widgetExcludedProviderNamesKey) == ["cursor"])
+    #expect(!viewModel.isProviderIncludedInWidget("gemini"))
+    #expect(defaults.stringArray(forKey: DashboardViewModel.widgetExcludedProviderNamesKey) == ["gemini"])
 }
 
 @Test func warningAlertsCopyIsExplicitlyOptionalAndIndependentOfICloudSync() {

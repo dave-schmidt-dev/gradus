@@ -231,9 +231,7 @@ class NetworkFailureClassificationTests(unittest.TestCase):
     It existed because nothing did. OpenCode Go and Vibe both caught
     ``URLError`` correctly and then described it in accurate English that
     matched no marker ("Could not reach opencode.ai"), so a DNS blip read as a
-    hard failure on both devices. Cursor is included even though it has always
-    been correct -- an untested correct case is one refactor from being an
-    untested broken one.
+    hard failure on both devices.
     """
 
     def _dns_failure(self):

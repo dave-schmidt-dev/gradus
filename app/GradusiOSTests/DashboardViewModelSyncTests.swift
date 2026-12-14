@@ -153,12 +153,12 @@ private actor DelayedCloudFetcher: CloudFetcher {
     let cache = syncTempCache()
     try? cache.saveCachedStatuses([makeStatus("codex")], syncedAt: Date())
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [makeStatus("cursor")], deletedProviderNames: [], newToken: Data([1, 2, 3]))
+        .success(changed: [makeStatus("copilot")], deletedProviderNames: [], newToken: Data([1, 2, 3]))
     ])
     let viewModel = makeViewModel(cache: cache, fetcher: fetcher)
     await viewModel.handleRemoteNotification()
 
-    #expect(viewModel.providers.map(\.providerName).sorted() == ["codex", "cursor"])
+    #expect(viewModel.providers.map(\.providerName).sorted() == ["codex", "copilot"])
     #expect(cache.loadChangeToken() == Data([1, 2, 3]))
     #expect(viewModel.lastSyncedAt != nil)
 }
@@ -169,7 +169,7 @@ private actor DelayedCloudFetcher: CloudFetcher {
     try? cache.saveCachedStatuses([makeStatus("codex")], syncedAt: Date())
     let fetcher = MockZoneChangesFetcher(outcomes: [
         .successWithPresence(
-            changed: [makeStatus("cursor")], deletedProviderNames: ["codex"],
+            changed: [makeStatus("copilot")], deletedProviderNames: ["codex"],
             changedPresence: [
                 DevicePresence(
                     installationID: UUID().uuidString, displayName: .iPhone,
@@ -182,16 +182,16 @@ private actor DelayedCloudFetcher: CloudFetcher {
 
     await viewModel.handleRemoteNotification()
 
-    #expect(viewModel.providers.map(\.providerName) == ["cursor"])
+    #expect(viewModel.providers.map(\.providerName) == ["copilot"])
     #expect(cache.loadChangeToken() == Data([8]))
 }
 
 @MainActor
 @Test func incrementalSyncAppliesDeletions() async {
     let cache = syncTempCache()
-    try? cache.saveCachedStatuses([makeStatus("codex"), makeStatus("cursor")], syncedAt: Date())
+    try? cache.saveCachedStatuses([makeStatus("codex"), makeStatus("copilot")], syncedAt: Date())
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [], deletedProviderNames: ["cursor"], newToken: nil)
+        .success(changed: [], deletedProviderNames: ["copilot"], newToken: nil)
     ])
     let viewModel = makeViewModel(cache: cache, fetcher: fetcher)
     await viewModel.handleRemoteNotification()

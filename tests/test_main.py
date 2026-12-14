@@ -261,75 +261,32 @@ class CanonicalSyntheticHydrationTests(unittest.TestCase):
             self.assertFalse(any(key.startswith("third_party_") for key in data_keys))
 
 
-class CursorWarningTests(unittest.TestCase):
-    """Cursor's normalized Auto + Composer and API pools warn independently."""
-
-    def _cursor(
-        self, auto_percent_used: float | None, api_percent_left: float | None
-    ) -> ProviderSnapshot:
-        data: dict[str, float] = {}
-        if auto_percent_used is not None:
-            data["auto_percent_used"] = auto_percent_used
-        if api_percent_left is not None:
-            # api_percent_used is percent USED; convert from the helper's
-            # percent-left parameter so callers can keep reasoning in
-            # remaining-capacity terms.
-            data["api_percent_used"] = 100.0 - api_percent_left
-        return ProviderSnapshot(name="Cursor", ok=True, source="api", data=data)
-
-    def test_independent_cursor_pool_warning_names_window(self) -> None:
-        notified: set[str] = set()
-        with patch("gradus.__main__._notify_warning", return_value=True) as notify:
-            _check_warnings([self._cursor(100, 82)], notified, NOW)
-
-        notify.assert_called_once_with("Cursor", ("ac",))
-        self.assertEqual(notified, {"Cursor"})
-
-    def test_notification_is_one_shot_and_recovery_resets_latch(self) -> None:
-        notified: set[str] = set()
-        with patch("gradus.__main__._notify_warning", return_value=True) as notify:
-            _check_warnings([self._cursor(100, 82)], notified, NOW)
-            _check_warnings([self._cursor(100, 82)], notified, NOW)
-            # The recovery step. It used to be 95% used (5% left), which
-            # stopped warning only because these fixtures carry no billing
-            # cycle and so produce no pace. Since 2026-08-06 a no-pace window
-            # falls back to the percent ramp, and 5% left is red -- that is not
-            # a recovery by any definition, it just used to read as one.
-            _check_warnings([self._cursor(50, 82)], notified, NOW)
-            _check_warnings([self._cursor(100, 82)], notified, NOW)
-
-        self.assertEqual(notify.call_count, 2)
-        self.assertEqual(notify.call_args_list[0].args, ("Cursor", ("ac",)))
-        self.assertEqual(notify.call_args_list[1].args, ("Cursor", ("ac",)))
-        self.assertEqual(notified, {"Cursor"})
-
-
 class WarningNotificationTests(unittest.TestCase):
     def test_notification_text_lists_normalized_warning_windows(self) -> None:
         with patch("gradus.__main__.subprocess.run") as run:
             run.return_value.returncode = 0
-            self.assertTrue(_notify_warning("Cursor", ("ac", "ap")))
+            self.assertTrue(_notify_warning("Codex", ("five_hour", "weekly")))
 
         command = run.call_args.args[0]
         self.assertEqual(command[:2], ["osascript", "-e"])
-        self.assertIn("Warning window(s): ac, ap", command[2])
+        self.assertIn("Warning window(s): five_hour, weekly", command[2])
         self.assertIn('title "Gradus"', command[2])
-        self.assertIn('subtitle "Cursor"', command[2])
+        self.assertIn('subtitle "Codex"', command[2])
 
     def test_failed_notification_is_retried(self) -> None:
         notified: set[str] = set()
-        cursor = ProviderSnapshot(
-            name="Cursor",
+        depleted = ProviderSnapshot(
+            name="Codex",
             ok=True,
             source="api",
-            data={"auto_percent_used": 100, "api_percent_used": 18},
+            data={"five_hour_percent_left": 0, "weekly_percent_left": 0},
         )
         with patch("gradus.__main__._notify_warning", side_effect=(False, True)) as notify:
-            _check_warnings([cursor], notified, NOW)
-            _check_warnings([cursor], notified, NOW)
+            _check_warnings([depleted], notified, NOW)
+            _check_warnings([depleted], notified, NOW)
 
         self.assertEqual(notify.call_count, 2)
-        self.assertEqual(notified, {"Cursor"})
+        self.assertEqual(notified, {"Codex"})
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -749,7 +706,6 @@ class IsAuthErrorTests(unittest.TestCase):
             "Codex",
             "Antigravity",
             "Copilot",
-            "Cursor",
             "OpenCode Go",
             "Vibe",
             "Vibe Code",
@@ -803,16 +759,6 @@ class ProductionAuthMessageRoutingTests(unittest.TestCase):
             ok=False,
             source="api",
             error="Claude session expired — visit claude.ai to refresh",
-        )
-        self.assertTrue(_is_auth_error(snap))
-
-    def test_cursor_session_expired_routes_to_cta(self) -> None:
-        # gradus/providers.py:702
-        snap = ProviderSnapshot(
-            name="Cursor",
-            ok=False,
-            source="api",
-            error="Cursor session expired. Log into cursor.com to refresh.",
         )
         self.assertTrue(_is_auth_error(snap))
 
@@ -901,20 +847,6 @@ class BuildFixActionsTests(unittest.TestCase):
         actions = _build_fix_actions(snaps)
         self.assertEqual(actions["1"], ("Vibe", "browser", "https://console.mistral.ai"))
 
-    def test_cursor_remediation_matches_the_provider_relogin_message(self) -> None:
-        """The fix action must name the same CLI the provider tells you to run."""
-        snaps = [
-            ProviderSnapshot(
-                name="Cursor",
-                ok=False,
-                source="api",
-                error="Cursor session expired: run `cursor-agent login`",
-            ),
-        ]
-        actions = _build_fix_actions(snaps)
-        self.assertEqual(actions["1"], ("Cursor", "cli", "cursor-agent login"))
-        self.assertIn(actions["1"][2], snaps[0].error)
-
 
 class LaunchFixTests(unittest.TestCase):
     def test_cli_launches_single_iterm_window(self) -> None:
@@ -945,13 +877,6 @@ class LaunchFixTests(unittest.TestCase):
         script = mock_popen.call_args.args[0][2]
         self.assertIn('write text "printf \\"%s\\\\n\\" \\"login failed\\""', script)
 
-    def test_cursor_login_runs_in_persistent_shell(self) -> None:
-        with patch("gradus.__main__.subprocess.Popen") as mock_popen:
-            _launch_fix(*AUTH_ACTIONS["Cursor"])
-        script = mock_popen.call_args.args[0][2]
-        self.assertIn('write text "cursor-agent login"', script)
-        self.assertNotIn("profile command", script)
-
     def test_safari_action_opens_explicit_safari(self) -> None:
         with patch("gradus.__main__.subprocess.Popen") as mock_popen:
             _launch_fix("safari", "https://claude.ai")
@@ -964,10 +889,10 @@ class LaunchFixTests(unittest.TestCase):
 
     def test_browser_launches_open(self) -> None:
         with patch("gradus.__main__.subprocess.Popen") as mock_popen:
-            _launch_fix("browser", "https://cursor.sh")
+            _launch_fix("browser", "https://example.com")
         mock_popen.assert_called_once()
         args = mock_popen.call_args[0][0]
-        self.assertEqual(args, ["open", "https://cursor.sh"])
+        self.assertEqual(args, ["open", "https://example.com"])
         kwargs = mock_popen.call_args[1]
         self.assertEqual(kwargs.get("stdout"), subprocess.DEVNULL)
 
@@ -1195,7 +1120,6 @@ class WriteSnapshotTests(unittest.TestCase):
                 data={"session_percent_left": 50},
             ),
             ProviderSnapshot(name="Antigravity", ok=False, source="api", error="auth failed"),
-            ProviderSnapshot(name="Cursor", ok=False, source="api", error="session expired"),
             ProviderSnapshot(name="Vibe", ok=False, source="api", error="connection timeout"),
         ]
 
@@ -1632,7 +1556,6 @@ class TestProviderRefreshSchedule(unittest.TestCase):
                     "Claude",
                     "Antigravity",
                     "Copilot",
-                    "Cursor",
                     "OpenCode Go",
                     "Vibe",
                 )
@@ -1640,12 +1563,12 @@ class TestProviderRefreshSchedule(unittest.TestCase):
         }
 
     def test_every_consumer_visible_provider_is_due_on_each_cycle(self) -> None:
-        names = ("Codex", "Antigravity", "Copilot", "Cursor", "OpenCode Go", "Vibe")
+        names = ("Codex", "Antigravity", "Copilot", "OpenCode Go", "Vibe")
         for name in names:
             self.assertEqual(_provider_next_probe_at(self._payload(), name, self.BASE), self.BASE)
 
     def test_collect_probes_every_worker_and_reports_each_start(self) -> None:
-        names = ("Codex", "Antigravity", "Copilot", "Cursor", "OpenCode Go", "Vibe")
+        names = ("Codex", "Antigravity", "Copilot", "OpenCode Go", "Vibe")
         started: list[str] = []
         probed: list[str] = []
 
@@ -1696,7 +1619,7 @@ class TestProviderRefreshSchedule(unittest.TestCase):
             self.assertEqual(by_name[name]["probe_attempted_at"], payload["updated_at"])
 
     def test_schedule_probes_all_non_claude_and_reports_claude_deferral(self) -> None:
-        non_claude = ("Codex", "Antigravity", "Copilot", "Cursor", "OpenCode Go", "Vibe")
+        non_claude = ("Codex", "Antigravity", "Copilot", "OpenCode Go", "Vibe")
         providers = [(name, MagicMock()) for name in (*non_claude, "Claude")]
         statuses: list[tuple[str, int]] = []
         scheduled = _schedule_refresh_providers(
@@ -2272,7 +2195,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                     "Claude",
                     "Antigravity",
                     "Copilot",
-                    "Cursor",
                     "OpenCode Go",
                     "Vibe",
                     "Vibe Code",

@@ -35,18 +35,15 @@ public func percentIsDepleted(_ percentLeft: Double?) -> Bool {
 
 /// A provider is depleted when its capacity windows are exhausted.
 ///
-/// Cursor's schema-v2 `ac` and `ap` windows are independent pools, so one
-/// healthy pool keeps Cursor active. Only recognized windows with valid
-/// percentages participate; an absent sibling does not prevent the one
-/// present pool from determining depletion. Mistral's merged card holds the
-/// API and Vibe allowances, which are billed separately, so an exhausted API
-/// bar leaves the card active while the Vibe bar has room (and the reverse).
+/// Mistral's merged card holds the API and Vibe allowances, which are billed
+/// separately, so an exhausted API bar leaves the card active while the Vibe
+/// bar has room (and the reverse). Only recognized windows with valid
+/// percentages participate.
 /// Other providers retain the original rule that any depleted window
 /// exhausts the provider.
 public func providerIsDepleted(providerName: String, windows: [ProviderWindow]) -> Bool {
     let independentPoolIDs: Set<String>
     switch providerName {
-    case "Cursor": independentPoolIDs = ["ac", "ap"]
     case MistralMerge.mergedName: independentPoolIDs = [MistralMerge.apiWindowID, MistralMerge.codeWindowID]
     default: return windows.contains { percentIsDepleted($0.percentLeft) }
     }

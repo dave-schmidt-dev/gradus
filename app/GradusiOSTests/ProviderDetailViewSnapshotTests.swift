@@ -56,8 +56,8 @@ private func multiWindowProvider(
 
 private func erroredProvider() -> ProviderStatus {
     ProviderStatus(
-        providerName: "cursor",
-        providerDisplayName: "Cursor",
+        providerName: "gemini",
+        providerDisplayName: "Gemini",
         ok: false,
         errorMessage: "Claude session expired: sign in at claude.ai",
         windows: [

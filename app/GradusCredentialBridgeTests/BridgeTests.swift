@@ -12,14 +12,14 @@ final class BridgeTests: XCTestCase {
 
     func testParserNormalizesSafariDomainAndLegacyFullURLRepresentations() throws {
         let domain = try CredentialBridge.parseCookies(
-            binaryCookies([.init(host: ".cursor.com", name: "fixture", value: "domain")])
+            binaryCookies([.init(host: ".example.com", name: "fixture", value: "domain")])
         )
-        XCTAssertEqual(domain, [.init(host: "cursor.com", name: "fixture", value: "domain")])
+        XCTAssertEqual(domain, [.init(host: "example.com", name: "fixture", value: "domain")])
 
         let fullURL = try CredentialBridge.parseCookies(
-            binaryCookies([.init(host: "cursor.com", name: "fixture", value: "url")], encodeFullURL: true)
+            binaryCookies([.init(host: "example.com", name: "fixture", value: "url")], encodeFullURL: true)
         )
-        XCTAssertEqual(fullURL, [.init(host: "cursor.com", name: "fixture", value: "url")])
+        XCTAssertEqual(fullURL, [.init(host: "example.com", name: "fixture", value: "url")])
     }
 
     func testCommandAcceptsOnlyFixedRefreshAndCheckOperations() {
