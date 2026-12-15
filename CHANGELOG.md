@@ -88,7 +88,7 @@ Planned as 1.11.0.
 
 ### Fixed
 
-- On iPhone and iPad, stalled iCloud reads time out so a later refresh can catch up. Pull down on the dashboard to retry. The header shows how old the Mac data is, and cached cards remain visible when a refresh fails.
+- On iPhone and iPad, opening the dashboard gives a slow iCloud read up to 30 seconds to finish. Stalled reads time out so you can pull down to retry. The header shows how old the Mac data is, and cached cards remain visible when a refresh fails.
 - Background sync reports new data only after saving a change. Saved cards no longer hide the iCloud confirmation for an upgrade from a version with sync turned off.
 - Antigravity probing falls back read-only to `agy`'s private OAuth token file when the Keychain item is absent or expired, and a missing token now shows "run `agy` to sign in".
 - Terminal sign-in shortcuts now use a normal iTerm shell, preserving login errors instead of closing the window immediately.

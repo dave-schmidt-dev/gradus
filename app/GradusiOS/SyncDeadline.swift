@@ -14,7 +14,9 @@ public enum BackgroundSyncOutcome: Equatable, Sendable {
 /// The losing operation is cancelled but never joined, so a transport that
 /// ignores cancellation cannot hold the caller or lifecycle gate indefinitely.
 enum SyncDeadline {
-    static let foregroundFetchSeconds: TimeInterval = 12
+    // A cold zone read can succeed after 18 seconds. Allow the CloudKit
+    // request window on screen. A delivered push has its own shorter budget.
+    static let foregroundFetchSeconds: TimeInterval = 30
     static let accountStatusSeconds: TimeInterval = 5
     static let subscriptionSeconds: TimeInterval = 3
     static let backgroundPushSeconds: TimeInterval = 20
