@@ -1015,8 +1015,8 @@ leg_count="${#COUNTING_LEG_NAMES[@]}"
 # legs so neither count can hide a zero-test result in the other.
 snapshot_count="${#DENSITY_IMAGE_SNAPSHOT_TEST_SELECTORS[@]}"
 ios_ui_test_count="$(rg --no-heading '^\s*func test' "$SCRIPT_DIR/GradusiOSUITests" -g '*.swift' | wc -l | tr -d ' ')"
-[[ "$ios_ui_test_count" -eq 16 ]] ||
-  fail "expected 16 GradusiOSUITests workflows, found $ios_ui_test_count"
+[[ "$ios_ui_test_count" -eq 18 ]] ||
+  fail "expected 18 GradusiOSUITests workflows, found $ios_ui_test_count"
 ipad_leg_index=-1
 density_phone_leg_index=-1
 density_pad_leg_index=-1
@@ -1117,8 +1117,8 @@ for ((index = 0; index < leg_count; index++)); do
     iphone_leg_index="$index"
   fi
 done
-[[ "$iphone_leg_index" -ge 0 && "${COUNTING_LEG_MINIMUMS[iphone_leg_index]}" -eq 232 ]] ||
-  fail "iPhone integrated-gate floor must remain exactly 232"
+[[ "$iphone_leg_index" -ge 0 && "${COUNTING_LEG_MINIMUMS[iphone_leg_index]}" -eq 288 ]] ||
+  fail "iPhone integrated-gate floor must remain exactly 288"
 iphone_ui_block="$(sed -n '/assert_counting_leg "GradusiOSUI"/,/CODE_SIGNING_ALLOWED=NO/p' "$GATE_SCRIPT")"
 [[ "$iphone_ui_block" == *"-only-testing:GradusiOSUITests"* ]] ||
   fail "dedicated iPhone UI leg is missing its explicit selector"
@@ -1535,6 +1535,42 @@ gate_result_probe="$diagnostic_test_root/gate-result"
 ) || fail "gate_write_result failed"
 [[ "$(cat "$gate_result_probe")" == $'failed=pytest,widget\nlog=.release-state/evidence/test-gate/local-gate-output.attempt-1.log\nreceipts=abc123' ]] ||
   fail "gate result file does not carry failed legs, the relative log path and the receipts digest"
+
+# Regression: macOS Bash 3.2 skips an EXIT trap set inside a function piped
+# directly to tee unless gate_entry wraps gate_main in an explicit subshell.
+for expected_gate_status in 0 7; do
+  gate_entry_attempt_log="$diagnostic_test_root/gate-entry-attempt-$expected_gate_status.log"
+  gate_entry_stream_log="$diagnostic_test_root/gate-entry-stream-$expected_gate_status.log"
+  expected_gate_body="gate-main-body:headless:$expected_gate_status"
+  expected_gate_cleanup="gate-main-cleanup:$expected_gate_status"
+  expected_attempt_content="${expected_gate_body}"$'\n'"${expected_gate_cleanup}"
+  expected_stream_content="==> Gate attempt log: ${gate_entry_attempt_log}"$'\n'"${expected_attempt_content}"
+  set +e
+  (
+    GATE_MODE="milestone"
+    gate_open_attempt_log() {
+      GATE_ATTEMPT_LOG="$gate_entry_attempt_log"
+      : >"$GATE_ATTEMPT_LOG"
+    }
+    gate_main() {
+      trap 'printf "%s\n" "$expected_gate_cleanup"' EXIT
+      printf '%s\n' "$expected_gate_body"
+      return "$expected_gate_status"
+    }
+    gate_entry --headless
+  ) >"$gate_entry_stream_log" 2>&1
+  actual_gate_status=$?
+  set -e
+  [[ "$actual_gate_status" -eq "$expected_gate_status" ]] ||
+    fail "gate_entry --headless returned $actual_gate_status, expected $expected_gate_status"
+  [[ -f "$gate_entry_attempt_log" &&
+     "$(grep -Fxc "$expected_gate_cleanup" "$gate_entry_attempt_log" || true)" -eq 1 &&
+     "$(cat "$gate_entry_attempt_log")" == "$expected_attempt_content" ]] ||
+    fail "gate_entry --headless attempt log lacked exact body and single cleanup marker for status $expected_gate_status"
+  [[ "$(grep -Fxc "$expected_gate_cleanup" "$gate_entry_stream_log" || true)" -eq 1 &&
+     "$(cat "$gate_entry_stream_log")" == "$expected_stream_content" ]] ||
+    fail "gate_entry --headless stream lacked exact body and single cleanup marker for status $expected_gate_status"
+done
 
 if [[ "$failure_count" -ne 0 ]]; then
   echo "FAIL: $failure_count test-gate self-check failure(s)" >&2

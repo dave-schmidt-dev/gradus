@@ -231,7 +231,7 @@ extension GradusiOSApp {
     ) -> AccountStatusMonitor? {
         guard !launchSampleMode, let accountSource else { return nil }
         return AccountStatusMonitor(
-            source: accountSource,
+            source: BoundedAccountStatusSource(source: accountSource),
             onChange: { status in
                 Task { @MainActor in
                     viewModel.updateAccountStatus(status)
@@ -255,8 +255,8 @@ extension GradusiOSApp {
         // Must be set before launch finishes so foreground alerts present.
         UNUserNotificationCenter.current().delegate = delegate
         delegate.onRemoteNotification = {
-            guard !delegate.liveActivitySuppressed else { return }
-            await viewModel.handleBackgroundRemoteNotification()
+            guard !delegate.liveActivitySuppressed else { return .unchanged }
+            return await viewModel.handleBackgroundRemoteNotification()
         }
 
         delegate.onAuthorizationResolved = {

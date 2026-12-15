@@ -42,6 +42,28 @@ private final class MockSubscriptionDatabase: SubscriptionDatabase {
 
 private struct RetryableSubscriptionError: Error {}
 
+private actor SuspendedSubscriptionDatabase: SubscriptionDatabase {
+    private var continuation: CheckedContinuation<Void, any Error>?
+    private(set) var saveCallCount = 0
+
+    func saveSubscription(_: CKSubscription) async throws {
+        saveCallCount += 1
+        guard saveCallCount == 1 else { return }
+        try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    func deleteSubscription(withID _: CKSubscription.ID) async throws {}
+
+    func waitUntilSaveStarts() async {
+        while saveCallCount == 0 { await Task.yield() }
+    }
+
+    func failFirstSave() {
+        continuation?.resume(throwing: RetryableSubscriptionError())
+        continuation = nil
+    }
+}
+
 /// A fresh suite per call, matching `DashboardViewModelSyncTests.swift`'s
 /// `isolatedDefaults()` -- `.standard` is shared process-wide and these
 /// tests persist `notificationsEnabled`/`syncEnabled`.
@@ -107,6 +129,44 @@ private let zoneID = CKRecordZone.ID(zoneName: CloudKitConstants.zoneName, owner
 
     #expect(database.saveCallCount == 2)
     #expect(database.saved.count == 1)
+}
+
+@Test func cancelledSubscriptionAttemptDoesNotRetry() async {
+    let database = SuspendedSubscriptionDatabase()
+    let manager = CKSubscriptionManager(database: database, zoneID: zoneID)
+    let attempt = Task { try await manager.subscribeToZoneChanges() }
+    await database.waitUntilSaveStarts()
+    attempt.cancel()
+    await database.failFirstSave()
+
+    await #expect(throws: CancellationError.self) { try await attempt.value }
+    #expect(await database.saveCallCount == 1)
+}
+
+@MainActor
+@Test func stalledZoneSubscriptionReleasesForegroundRecovery() async throws {
+    let database = SuspendedSubscriptionDatabase()
+    let manager = CKSubscriptionManager(database: database, zoneID: zoneID)
+    let defaults = isolatedDefaults()
+    defaults.set(true, forKey: DashboardViewModel.syncEnabledKey)
+    let model = DashboardViewModel(
+        cache: tempCache(), fetcher: StaticPublisherFetcher(result: .success([makeStatus("saved")])),
+        subscriptionManager: manager, liveLifecycleGate: LiveLifecycleGate(),
+        initialAccountStatus: .available, userDefaults: defaults, syncFetchTimeoutSeconds: 0.5
+    )
+    await model.reconcileLiveLifecycle()
+    let firstReceipt = try #require(model.lastSyncedAt)
+    #expect(model.liveLifecycleNeedsRetry)
+    #expect(!model.isReconcilingLiveLifecycle)
+
+    // A second foreground read must finish before the first save calls back.
+    await model.reconcileLiveLifecycle()
+    let secondReceipt = try #require(model.lastSyncedAt)
+    #expect(secondReceipt > firstReceipt)
+    #expect(!model.liveLifecycleNeedsRetry)
+    await database.failFirstSave()
+    #expect(await database.saveCallCount == 2)
+    #expect(model.lastSyncedAt == secondReceipt)
 }
 
 @Test func zoneSubscriptionSaveRecordsOnlyFixedDiagnosticFields() async throws {

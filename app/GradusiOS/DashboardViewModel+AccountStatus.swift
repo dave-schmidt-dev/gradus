@@ -5,6 +5,13 @@ import Foundation
 /// the dashboard runs on launch/foreground, and the account-change callback
 /// `AccountStatusMonitor` (PM-16) drives mid-session.
 public extension DashboardViewModel {
+    /// Confirms the local sample view model has no live CloudKit dependencies.
+    internal var hasLiveLifecycleDependencies: Bool {
+        fetcher != nil || accountSource != nil || zoneChangesFetcher != nil || subscriptionManager != nil
+            || warningNotificationScheduler != nil || resetNotificationScheduler != nil
+            || notificationAuthorizationSource != nil
+    }
+
     /// Confirms the required iCloud setup from the concrete Continue action.
     func confirmRequiredICloud() {
         syncEnabled = true
@@ -34,23 +41,32 @@ public extension DashboardViewModel {
     }
 
     func refreshAccountStatus() async {
-        guard let accountSource else { return }
-        let refresh = {
-            if let status = try? await accountSource.currentAccountStatus() {
-                self.updateAccountStatus(status)
-            }
+        _ = await refreshAccountStatusResult()
+    }
+
+    func refreshAccountStatusResult() async -> Bool {
+        guard let accountSource else { return false }
+        let refresh: @MainActor () async -> Bool = { [weak self] in
+            guard let status = try? await SyncDeadline.withTimeout(
+                seconds: SyncDeadline.accountStatusSeconds,
+                operation: { try await accountSource.currentAccountStatus() }
+            ), !Task.isCancelled else { return false }
+            self?.updateAccountStatus(status)
+            return true
         }
         if let liveLifecycleGate {
-            await liveLifecycleGate.withOperation { _ in await refresh() }
-        } else {
-            await refresh()
+            return await liveLifecycleGate.withOperation { _ in await refresh() } ?? false
         }
+        return await refresh()
     }
 
     /// Callback target for `AccountStatusMonitor` (PM-16): applies a status
     /// change observed mid-session, including a `.CKAccountChanged` reset,
     /// and kicks a sync when the account newly becomes available.
     func updateAccountStatus(_ status: CKAccountStatus) {
+        if accountStatus != status {
+            syncRequestState.generation &+= 1
+        }
         accountStatus = status
         switch status {
         case .available:

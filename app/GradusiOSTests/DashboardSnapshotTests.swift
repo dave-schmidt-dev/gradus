@@ -90,6 +90,53 @@ final class DashboardSnapshotTests: XCTestCase {
     }
 
     @MainActor
+    func testDashboardStaleLight() {
+        assertPublicationStatusSnapshot(isSyncing: false, style: .light, testName: "dashboardStaleLight")
+    }
+
+    @MainActor
+    func testDashboardStaleDark() {
+        assertPublicationStatusSnapshot(isSyncing: false, style: .dark, testName: "dashboardStaleDark")
+    }
+
+    @MainActor
+    func testDashboardRefreshingLight() {
+        assertPublicationStatusSnapshot(isSyncing: true, style: .light, testName: "dashboardRefreshingLight")
+    }
+
+    @MainActor
+    func testDashboardRefreshingDark() {
+        assertPublicationStatusSnapshot(isSyncing: true, style: .dark, testName: "dashboardRefreshingDark")
+    }
+
+    @MainActor
+    private func assertPublicationStatusSnapshot(
+        isSyncing: Bool,
+        style: UIUserInterfaceStyle,
+        testName: String
+    ) {
+        let viewModel = makeViewModel(providers: dashboardSampleProviders(), test: testName)
+        viewModel.connectedSource = SyncSource(computerName: "test-mac", userName: "test")
+        viewModel.connectedSourcePublishedAt = dashboardSnapshotFixedNow.addingTimeInterval(-482 * 3600)
+        viewModel.isSyncing = isSyncing
+        let view = DashboardContent(
+            viewModel: viewModel,
+            now: dashboardSnapshotFixedNow,
+            layout: .denseSingleColumn
+        )
+
+        assertIOSSnapshot(
+            of: view,
+            as: .image(
+                layout: .fixed(width: 393, height: 852),
+                traits: UITraitCollection(userInterfaceStyle: style)
+            ),
+            record: dashboardSnapshotRecording,
+            testName: testName
+        )
+    }
+
+    @MainActor
     func testDashboardColorsByPaceNotByPercentageRemaining() {
         // Assert the inversion at the classifier before trusting the pixels: if
         // these two ever stop disagreeing with the percent ramp, the snapshot

@@ -295,6 +295,9 @@ extension DashboardContent {
                 .padding(.horizontal, dashboardHorizontalInset)
                 .padding(.bottom, 16)
             }
+            .refreshable {
+                _ = await viewModel.refreshDashboard()
+            }
             .onAppear {
                 viewModel.setAvailableCardColumns(resolution.maximumColumns)
             }

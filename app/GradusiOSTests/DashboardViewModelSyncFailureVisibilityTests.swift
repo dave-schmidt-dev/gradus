@@ -142,10 +142,95 @@ private func viewModel(fetcher: CloudFetcher, test: String = #function) -> Dashb
     let failed = SyncStatusLine(source: source, publishedAt: published, now: now, refreshFailed: true)
     let text = try? #require(failed.renderedText)
     #expect(text?.hasPrefix("couldn't refresh") == true)
-    // The age is kept so the staleness is legible; the computer name is dropped
-    // to hold the line to one row.
     #expect(text?.contains("2m ago") == true)
     #expect(text?.contains("dm5mbp") == false)
+
+    let stalePublished = now.addingTimeInterval(-482 * 3600)
+    let stale = SyncStatusLine(source: source, publishedAt: stalePublished, now: now)
+    #expect(stale.renderedText == "Stale · 482h · \(source.computerName)")
+
+    let failedStale = SyncStatusLine(
+        source: source, publishedAt: stalePublished, now: now, refreshFailed: true
+    )
+    #expect(failedStale.renderedText == "Stale · 482h · couldn't refresh")
+}
+
+@MainActor
+@Test func theHeaderShowsPublicationAgeWhileRefreshingAndAccountIsUnknown() {
+    let now = Date(timeIntervalSince1970: 1_785_000_000)
+    let source = SyncSource(computerName: "test-mac", userName: "test")
+    let published = now.addingTimeInterval(-482 * 3600)
+    let line = SyncStatusLine(
+        source: source,
+        publishedAt: published,
+        now: now,
+        isSyncing: true,
+        accountAvailability: .checkingICloud
+    )
+
+    #expect(line.renderedText == "Stale · 482h · refreshing")
+}
+
+@MainActor
+@Test func theHeaderUsesThePublicationThresholdAndKeepsSampleAgeStable() {
+    let now = Date(timeIntervalSince1970: 1_785_000_000)
+    let source = SyncSource(computerName: "test-mac", userName: "test")
+    let atThreshold = SyncStatusLine(
+        source: source,
+        publishedAt: now.addingTimeInterval(-staleThresholdSeconds),
+        now: now
+    )
+    #expect(atThreshold.renderedText == "Stale · 3m · test-mac")
+
+    let sample = SyncStatusLine(
+        source: source,
+        publishedAt: now.addingTimeInterval(-482 * 3600),
+        now: now,
+        isSampleMode: true
+    )
+    #expect(sample.renderedText == "synced 482h ago · test-mac")
+}
+
+@MainActor
+@Test func aSuccessfulRefreshOfTheSameDataKeepsItsPublicationAge() async throws {
+    let now = Date()
+    let published = now.addingTimeInterval(-482 * 3600)
+    let record = ProviderStatus(
+        providerName: "example", providerDisplayName: "Example", ok: true, errorMessage: nil,
+        windows: [], data: [:], observedAt: nil, snapshotUpdatedAt: "2026-08-12T12:00:00Z",
+        publishedAt: published, syncSource: SyncSource(computerName: "test-mac", userName: "test")
+    )
+    let cache = PublisherCacheStore(statuses: [record], syncedAt: published)
+    let model = DashboardViewModel(
+        cache: cache, fetcher: StaticPublisherFetcher(result: .success([record])),
+        initialAccountStatus: .available, userDefaults: syncIsolatedDefaults()
+    )
+
+    #expect(await model.refreshDashboard())
+    let receipt = try #require(model.lastSyncedAt)
+    #expect(receipt > published)
+    #expect(cache.lastSyncedAt() == receipt)
+    #expect(model.connectedSourcePublishedAt == published)
+    let line = SyncStatusLine(
+        source: model.connectedSource, publishedAt: model.connectedSourcePublishedAt, now: now
+    )
+    #expect(line.renderedText == "Stale · 482h · test-mac")
+}
+
+@MainActor
+@Test func theHeaderReportsUnavailableAccountWithoutHidingStaleAge() {
+    let now = Date(timeIntervalSince1970: 1_785_000_000)
+    let source = SyncSource(computerName: "test-mac", userName: "test")
+    let published = now.addingTimeInterval(-482 * 3600)
+    let noAccount = SyncStatusLine(
+        source: source, publishedAt: published, now: now, accountAvailability: .noAccount
+    )
+    let restricted = SyncStatusLine(
+        source: source, publishedAt: published, now: now, accountAvailability: .restricted
+    )
+
+    #expect(noAccount.renderedText == "Stale · 482h · iCloud sign-in")
+    #expect(restricted.renderedText == "Stale · 482h · iCloud restricted")
 }
 
 @MainActor

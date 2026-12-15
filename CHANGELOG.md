@@ -44,7 +44,7 @@ Planned as 1.11.0.
 
 - Hide Claude’s five-hour terminal usage bar when that allowance is unavailable.
 
-- Align the local validation toolchain pin with installed Xcode 27.2.
+- Match local validation to Xcode 27.3 and clean up temporary simulators and builds when the test runner exits.
 - Align the local validation pins with macOS 27.2.1 and SwiftFormat 0.64.7.
 - The local Mac installer now rebuilds the bundled Python runtime before archiving, so a
   reinstall can no longer ship a stale refresh agent that omits new snapshot fields.
@@ -88,6 +88,8 @@ Planned as 1.11.0.
 
 ### Fixed
 
+- On iPhone and iPad, stalled iCloud reads time out so a later refresh can catch up. Pull down on the dashboard to retry. The header shows how old the Mac data is, and cached cards remain visible when a refresh fails.
+- Background sync reports new data only after saving a change. Saved cards no longer hide the iCloud confirmation for an upgrade from a version with sync turned off.
 - Antigravity probing falls back read-only to `agy`'s private OAuth token file when the Keychain item is absent or expired, and a missing token now shows "run `agy` to sign in".
 - Terminal sign-in shortcuts now use a normal iTerm shell, preserving login errors instead of closing the window immediately.
 

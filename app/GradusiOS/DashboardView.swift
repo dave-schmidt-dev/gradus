@@ -31,21 +31,23 @@ struct DashboardView: View {
     /// Production callers use the default and derive this state from a user
     /// interaction with Warning alerts.
     let initialWarningAlertsPending: Bool
+    private let tracksPublicationAge: Bool
 
     init(
         viewModel: DashboardViewModel,
-        now: Date = Date(),
+        now: Date? = nil,
         onExploreSample: @escaping () -> Void = {},
         onRetryICloud: @escaping () -> Void = {},
         isSampleEntryInProgress: Bool = false,
         initialWarningAlertsPending: Bool = false
     ) {
         self.viewModel = viewModel
-        self.now = now
+        self.now = now ?? Date()
         self.onExploreSample = onExploreSample
         self.onRetryICloud = onRetryICloud
         self.isSampleEntryInProgress = isSampleEntryInProgress
         self.initialWarningAlertsPending = initialWarningAlertsPending
+        tracksPublicationAge = now == nil
     }
 
     var body: some View {
@@ -56,7 +58,8 @@ struct DashboardView: View {
                 onExploreSample: onExploreSample,
                 onRetryICloud: onRetryICloud,
                 isSampleEntryInProgress: isSampleEntryInProgress,
-                initialWarningAlertsPending: initialWarningAlertsPending
+                initialWarningAlertsPending: initialWarningAlertsPending,
+                tracksPublicationAge: tracksPublicationAge
             )
         }
     }
@@ -140,6 +143,9 @@ struct DashboardContent: View {
     let onResetSample: () -> Void
     let isSampleEntryInProgress: Bool
     let initialWarningAlertsPending: Bool
+    /// Live dashboards update only the header's age on a minute schedule.
+    /// Direct content snapshots keep their explicit `now` value.
+    private let tracksPublicationAge: Bool
 
     // The grid must resolve its column count before the child WindowRows are
     // installed. Keep the same compile-time style mapping as WindowRow here;
@@ -169,7 +175,8 @@ struct DashboardContent: View {
         onExitSample: @escaping () -> Void = {},
         onResetSample: @escaping () -> Void = {},
         isSampleEntryInProgress: Bool = false,
-        initialWarningAlertsPending: Bool = false
+        initialWarningAlertsPending: Bool = false,
+        tracksPublicationAge: Bool = false
     ) {
         self.viewModel = viewModel
         self.now = now
@@ -182,6 +189,7 @@ struct DashboardContent: View {
         self.onResetSample = onResetSample
         self.isSampleEntryInProgress = isSampleEntryInProgress
         self.initialWarningAlertsPending = initialWarningAlertsPending
+        self.tracksPublicationAge = tracksPublicationAge
     }
 
     var layout: DashboardLayout {
@@ -192,16 +200,8 @@ struct DashboardContent: View {
         VStack(spacing: 0) {
             MobileNavBar(title: "Gradus") {
                 HStack(spacing: 12) {
-                    // Both layouts traded the former ConnectionInfoCard's four
-                    // stacked lines for this one, so the provenance it dropped
-                    // has somewhere to go. The full computer/user/publish
-                    // detail lives in Settings' "Connected Computer" section.
-                    SyncStatusLine(
-                        source: viewModel.connectedSource,
-                        publishedAt: viewModel.connectedSourcePublishedAt,
-                        now: now,
-                        refreshFailed: viewModel.lastSyncFailed
-                    )
+                    // Settings also lists the full computer and user names.
+                    publicationStatusLine
                     IconButton(Icon.settings) {
                         showingSettings = true
                     }
@@ -236,6 +236,29 @@ struct DashboardContent: View {
                 initialWarningAlertsPending: initialWarningAlertsPending
             )
         }
+    }
+
+    @ViewBuilder
+    private var publicationStatusLine: some View {
+        if tracksPublicationAge, !isSampleMode {
+            TimelineView(.everyMinute) { context in
+                syncStatusLine(now: context.date)
+            }
+        } else {
+            syncStatusLine(now: now)
+        }
+    }
+
+    private func syncStatusLine(now statusNow: Date) -> some View {
+        SyncStatusLine(
+            source: viewModel.connectedSource,
+            publishedAt: viewModel.connectedSourcePublishedAt,
+            now: statusNow,
+            refreshFailed: viewModel.lastSyncFailed,
+            isSyncing: viewModel.isSyncing,
+            accountAvailability: viewModel.emptyState == nil ? viewModel.iCloudAvailability : .checkingICloud,
+            isSampleMode: isSampleMode
+        )
     }
 
     enum ICloudRecoveryAction: Equatable {

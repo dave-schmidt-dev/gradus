@@ -27,7 +27,9 @@ public struct CKCloudFetcher: CloudFetcher {
     /// and is the mechanism the incremental path already uses, so both of this
     /// app's reads of `GradusZone` now depend on one server contract.
     public func fetchAll() async throws -> [ProviderStatus] {
-        let fetcher = CKZoneChangesFetcher(database: database, zoneID: zoneID)
+        let fetcher = CKZoneChangesFetcher(
+            database: database, zoneID: zoneID, cancellationEnabled: true
+        )
         switch await fetcher.fetchZoneChanges(sinceToken: nil) {
         case let .success(changed, _, _):
             return changed

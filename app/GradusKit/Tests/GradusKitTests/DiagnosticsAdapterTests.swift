@@ -39,11 +39,15 @@ private func diagnosticsEvents(_ root: URL) throws -> [[String: Any]] {
     operation.finish(.success) // A noop cannot manufacture meaningful progress.
     #expect(await adapter.status()?.queuedCount == 0)
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("spool").path))
+    // The nonblocking logger can refuse an admission while its writer drains.
     operation.attempt()
+    #expect(await adapter.flush() == .persisted)
     operation.attempt()
+    #expect(await adapter.flush() == .persisted)
     operation.finish(.success, count: 2)
     #expect(operation.attemptCount == 2)
     #expect(await adapter.flush() == .persisted)
+    #expect(await adapter.refusedAdmissions == 0)
     #expect(await adapter.status()?.receiptTrust == .unbound)
     let events = try diagnosticsEvents(root)
     #expect(events.count == 3)

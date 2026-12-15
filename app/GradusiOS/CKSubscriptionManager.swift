@@ -92,8 +92,10 @@ public struct CKSubscriptionManager: Sendable {
     /// error and retry on the next foreground/account transition.
     private func saveWithOneRetry(_ subscription: CKSubscription) async throws {
         do {
+            try Task.checkCancellation()
             try await database.saveSubscription(subscription)
         } catch {
+            try Task.checkCancellation()
             try await database.saveSubscription(subscription)
         }
     }

@@ -105,13 +105,22 @@ public extension DashboardViewModel {
     /// defaulting to `.authorized` would assert something unverified.
     /// `.notDetermined` is the honest starting point and stays put.
     func refreshNotificationAuthorization() async {
-        guard let notificationAuthorizationSource else { return }
+        _ = await refreshNotificationAuthorizationResult()
+    }
+
+    internal func refreshNotificationAuthorizationResult() async -> Bool {
+        guard let notificationAuthorizationSource else { return true }
         // This is a local UserNotifications read, not live iCloud work. UI
         // fixtures intentionally suspend CloudKit through the lifecycle gate
         // but still need an accurate permission state to render their alert
         // recovery controls deterministically.
-        systemNotificationAuthorization = await notificationAuthorizationSource.currentAuthorization()
+        guard let authorization = try? await SyncDeadline.withTimeout(
+            seconds: min(SyncDeadline.accountStatusSeconds, syncFetchTimeoutSeconds),
+            operation: { await notificationAuthorizationSource.currentAuthorization() }
+        ), !Task.isCancelled else { return false }
+        systemNotificationAuthorization = authorization
         resetAlertAuthorizationRequestInProgress = false
+        return true
     }
 
     /// Entry point for a content-available push. The push can cold-launch the
@@ -120,12 +129,29 @@ public extension DashboardViewModel {
     /// both first: otherwise the delta sync is skipped, or a detected reset
     /// advances the persisted cursor while the `.notDetermined` permission
     /// gate drops its notification for good.
-    func handleBackgroundRemoteNotification() async {
-        await refreshNotificationAuthorization()
-        if accountStatus != .available {
-            await refreshAccountStatus()
+    @discardableResult
+    func handleBackgroundRemoteNotification() async -> BackgroundSyncOutcome {
+        guard requiredICloudMode.allowsLiveWork, syncEnabled, liveLifecycleGate?.isLive != false else {
+            return .unchanged
         }
-        await handleRemoteNotification()
+        guard await refreshNotificationAuthorizationResult() else {
+            noteLiveLifecycleFailure()
+            return .failed
+        }
+        guard !Task.isCancelled else { return .unchanged }
+        if accountStatus != .available {
+            guard await refreshAccountStatusResult() else {
+                noteLiveLifecycleFailure()
+                return .failed
+            }
+            guard !Task.isCancelled else { return .unchanged }
+            if accountStatus == .couldNotDetermine || accountStatus == .temporarilyUnavailable {
+                noteLiveLifecycleFailure()
+                return .failed
+            }
+        }
+        guard !Task.isCancelled, accountStatus == .available else { return .unchanged }
+        return await handleRemoteNotification()
     }
 }
 

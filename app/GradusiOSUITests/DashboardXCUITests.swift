@@ -1,3 +1,4 @@
+import GradusKit
 import XCTest
 
 /// Lifecycle and alert workflows are launched from deterministic, test-only
@@ -37,6 +38,15 @@ final class DashboardXCUITests: XCTestCase {
         XCTAssertTrue(continueButton.exists)
         continueButton.tap()
         XCTAssertTrue(element(identifier: "icloud-account-discovery-status", in: app).waitForExistence(timeout: 5))
+    }
+
+    func testLegacyConfirmationWithCachedProviderRestoresSavedRows() throws {
+        let app = try launchLegacyConfirmationWithSeededCache()
+
+        XCTAssertTrue(app.staticTexts["Continue with iCloud"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.otherElements["provider-card-codex"].exists)
+        app.buttons["Continue"].tap()
+        assertSeededCachedProviderRestored(in: app)
     }
 
     func testTemporaryFailureOffersDeterministicRetry() {
@@ -282,5 +292,40 @@ final class DashboardXCUITests: XCTestCase {
 
     private func element(identifier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any)[identifier]
+    }
+}
+
+private extension DashboardXCUITests {
+    func launchLegacyConfirmationWithSeededCache() throws -> XCUIApplication {
+        let seeded = [
+            ProviderStatus(
+                providerName: "codex",
+                providerDisplayName: "Codex",
+                ok: true,
+                errorMessage: nil,
+                windows: [
+                    ProviderWindow(
+                        id: "weekly", percentLeft: 76, resetISO: "2026-08-08T09:19:00-04:00",
+                        windowHours: 168, paceDelta: -0.05
+                    )
+                ],
+                data: [:],
+                observedAt: "2026-08-02T19:59:30-04:00",
+                snapshotUpdatedAt: "2026-08-02T20:00:00-04:00",
+                publishedAt: Date(timeIntervalSince1970: 1_785_000_000)
+            )
+        ]
+        let seedData = try JSONEncoder().encode(seeded)
+        let app = XCUIApplication()
+        app.launchEnvironment["GRADUS_UITEST_FIXTURE"] = Fixture.legacyAwaitingConfirmation.rawValue
+        app.launchEnvironment["GRADUS_UITEST_SEED_JSON"] = try XCTUnwrap(String(data: seedData, encoding: .utf8))
+        app.launch()
+        return app
+    }
+
+    func assertSeededCachedProviderRestored(in app: XCUIApplication) {
+        XCTAssertTrue(app.otherElements["provider-card-codex"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Codex"].exists)
+        XCTAssertFalse(app.staticTexts["Continue with iCloud"].exists)
     }
 }

@@ -4,12 +4,12 @@ import GradusKit
 /// Read-only presentation values derived from the dashboard's ranked state.
 public extension DashboardViewModel {
     /// `nil` means "render the populated dashboard" -- there is data (fresh
-    /// or offline-stale) to show.
+    /// or offline-stale) to show, once required iCloud use is confirmed.
     var emptyState: DashboardEmptyState? {
-        guard providers.isEmpty else { return nil }
         if requiredICloudMode == .awaitingConfirmation {
             return .awaitingConfirmation
         }
+        guard providers.isEmpty else { return nil }
         switch iCloudAvailability {
         case .checkingICloud: return .checkingICloud
         case .tryAgain: return .tryAgain

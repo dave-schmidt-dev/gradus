@@ -129,7 +129,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Set while the local sample flow is active. This blocks remote pushes
     /// from reaching the live view model; sample mode has no live lifecycle.
     var liveActivitySuppressed = CommandLine.arguments.contains(SampleDataMode.launchArgument)
-    var onRemoteNotification: (() async -> Void)?
+    var onRemoteNotification: (@MainActor () async -> BackgroundSyncOutcome)?
     var onRemoteRegistrationFailure: (() -> Void)?
 
     /// Fires once the first-launch permission prompt has been answered,
@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private let liveModeEnabled: () -> Bool
     private let registerForRemoteNotifications: @MainActor (UIApplication) -> Void
     private let pushDiagnostics: any PushDiagnosticsRecording
+    private let pushWorkBudgetSeconds: TimeInterval
 
     /// Requests notification authorization and calls back once the prompt has
     /// been answered. Injected so the launch path can be exercised in a unit
@@ -200,6 +201,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             application.registerForRemoteNotifications()
         }
         pushDiagnostics = GradusiOSApp.pushDiagnostics
+        pushWorkBudgetSeconds = SyncDeadline.backgroundPushSeconds
         liveModeEnabled = {
             RequiredICloudMigration.migrate(
                 defaults: .standard, legacyKey: DashboardViewModel.syncEnabledKey
@@ -215,13 +217,15 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         registerForRemoteNotifications: @escaping @MainActor (UIApplication) -> Void = { application in
             application.registerForRemoteNotifications()
         },
-        pushDiagnostics: any PushDiagnosticsRecording = NoopPushDiagnostics()
+        pushDiagnostics: any PushDiagnosticsRecording = NoopPushDiagnostics(),
+        pushWorkBudgetSeconds: TimeInterval = SyncDeadline.backgroundPushSeconds
     ) {
         self.clearBadge = { _ in clearBadge() }
         self.requestNotificationAuthorization = requestNotificationAuthorization
         self.liveModeEnabled = liveModeEnabled
         self.registerForRemoteNotifications = registerForRemoteNotifications
         self.pushDiagnostics = pushDiagnostics
+        self.pushWorkBudgetSeconds = pushWorkBudgetSeconds
         super.init()
     }
 
@@ -337,9 +341,21 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private func handleRemoteNotificationOnMainActor() async -> UIBackgroundFetchResult {
         guard !liveActivitySuppressed else { return .noData }
         pushDiagnostics.record(stage: .remoteNotificationEntry, status: .received)
-        await onRemoteNotification?()
-        pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .newData)
-        return .newData
+        let outcome = try? await SyncDeadline.withTimeout(seconds: pushWorkBudgetSeconds) { [weak self] in
+            guard let self else { return BackgroundSyncOutcome.unchanged }
+            return await onRemoteNotification?() ?? .unchanged
+        }
+        switch outcome {
+        case .some(.changed):
+            pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .newData)
+            return .newData
+        case .some(.unchanged):
+            pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .success)
+            return .noData
+        case .some(.failed), .none:
+            pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .failure)
+            return .failed
+        }
     }
 
     func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken _: Data) {

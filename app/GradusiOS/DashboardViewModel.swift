@@ -69,6 +69,7 @@ public final class DashboardViewModel: ObservableObject {
     @Published public internal(set) var syncEnabled: Bool {
         didSet {
             guard syncEnabled != oldValue else { return }
+            syncRequestState.generation &+= 1
             commitRequiredICloudMode(syncEnabled ? .confirmed : .awaitingConfirmation)
             if syncEnabled {
                 synchronizeWidgetSnapshot()
@@ -213,22 +214,16 @@ public final class DashboardViewModel: ObservableObject {
     let liveLifecycleGate: LiveLifecycleGate?
     let widgetSnapshotPublisher: WidgetSnapshotPublisher?
     let userDefaults: UserDefaults
+    let syncFetchTimeoutSeconds: TimeInterval
     let resetDeviceID: String
     var resetAlertState: ResetAlertState
     var allProviders: [ProviderStatus] = []
     var isReconcilingLiveLifecycle = false
+    var syncRequestState = DashboardSyncRequestState()
     /// Build 12 stored a direct column count. Keep that value until the first
     /// geometry pass gives us the device's current maximum, then translate it
     /// to the new Small-to-Large stop so an upgrade does not change layout.
     var pendingLegacyCardColumnPreference: Int?
-
-    /// Internal lifecycle proof for the local sample path: a sample view model
-    /// must be constructed without any live CloudKit/account/notification seam.
-    var hasLiveLifecycleDependencies: Bool {
-        fetcher != nil || accountSource != nil || zoneChangesFetcher != nil || subscriptionManager != nil
-            || warningNotificationScheduler != nil || resetNotificationScheduler != nil
-            || notificationAuthorizationSource != nil
-    }
 
     private struct CardColumnPreferenceMigration {
         let cardColumnPreference: Int
@@ -311,7 +306,8 @@ public final class DashboardViewModel: ObservableObject {
         liveLifecycleGate: LiveLifecycleGate?,
         widgetSnapshotPublisher: WidgetSnapshotPublisher? = nil,
         initialAccountStatus: CKAccountStatus = .couldNotDetermine,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        syncFetchTimeoutSeconds: TimeInterval = SyncDeadline.foregroundFetchSeconds
     ) {
         self.cache = cache
         self.fetcher = fetcher
@@ -324,6 +320,7 @@ public final class DashboardViewModel: ObservableObject {
         self.liveLifecycleGate = liveLifecycleGate
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
         self.userDefaults = userDefaults
+        self.syncFetchTimeoutSeconds = syncFetchTimeoutSeconds
         resetDeviceID = DevicePresenceInstallationStore(defaults: userDefaults).installationID()
         resetAlertState = (userDefaults.data(forKey: Self.resetAlertStateKey)
             .flatMap { try? JSONDecoder().decode(ResetAlertState.self, from: $0) }) ?? ResetAlertState()
@@ -354,17 +351,7 @@ public final class DashboardViewModel: ObservableObject {
         widgetExcludedProviderNames = Set(
             userDefaults.stringArray(forKey: Self.widgetExcludedProviderNamesKey) ?? []
         )
-        allProviders = cache.loadCachedStatuses().uniquedByProviderName()
-        evaluateResetStatuses(allProviders, schedule: false)
-        providers = Self.presentedProviders(
-            allProviders,
-            localThreshold: localWarningThresholdPercent,
-            sortOption: providerSortOption,
-            showExhausted: showExhausted
-        )
-        lastSyncedAt = cache.lastSyncedAt()
-        updateConnectedSource()
-        synchronizeWidgetSnapshot()
+        initializeCachedDashboardState()
     }
 
     public func setProviderIncludedInWidget(_ providerName: String, included: Bool) {

@@ -27,7 +27,10 @@ final class DensityLayoutXCUITests: XCTestCase {
     /// A provider with three windows. Both layouts must show all three at
     /// once — that is the parity claim INV-12 makes, and the claim the
     /// superseded `StatTile` list failed by hiding all but one behind badges.
-    private func seedJSON() throws -> String {
+    private func seedJSON(
+        publishedAt: Date = Date(),
+        source: SyncSource? = nil
+    ) throws -> String {
         let providers = [
             ProviderStatus(
                 providerName: "opencode",
@@ -51,7 +54,8 @@ final class DensityLayoutXCUITests: XCTestCase {
                 data: [:],
                 observedAt: "2026-08-02T19:59:30-04:00",
                 snapshotUpdatedAt: "2026-08-02T20:00:00-04:00",
-                publishedAt: Date()
+                publishedAt: publishedAt,
+                syncSource: source
             ),
             ProviderStatus(
                 providerName: "codex",
@@ -67,7 +71,8 @@ final class DensityLayoutXCUITests: XCTestCase {
                 data: [:],
                 observedAt: "2026-08-02T19:59:30-04:00",
                 snapshotUpdatedAt: "2026-08-02T20:00:00-04:00",
-                publishedAt: Date()
+                publishedAt: publishedAt,
+                syncSource: source
             )
         ]
         return try String(data: JSONEncoder().encode(providers), encoding: .utf8)!
@@ -144,5 +149,45 @@ final class DensityLayoutXCUITests: XCTestCase {
 
         XCTAssertTrue(app.staticTexts["Gradus"].waitForExistence(timeout: 5))
         XCTAssertTrue(card.waitForExistence(timeout: 5))
+    }
+
+    func testOfflineRefreshKeepsStalePublicationAndCachedCards() throws {
+        let app = XCUIApplication()
+        let source = SyncSource(computerName: "test-mac", userName: "test")
+        app.launchEnvironment["GRADUS_UITEST_FIXTURE"] = "temporary-retry"
+        app.launchEnvironment["GRADUS_UITEST_SEED_JSON"] = try seedJSON(
+            publishedAt: Date().addingTimeInterval(-482 * 3600 - 15 * 60),
+            source: source
+        )
+        app.launch()
+
+        let status = app.staticTexts["sync-status-line"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10), "Publication status did not render")
+        XCTAssertTrue(
+            status.label.localizedCaseInsensitiveContains("stale"), "The old publication was not labeled stale"
+        )
+        XCTAssertTrue(status.label.contains("482h"), "The header hid the Mac publication age")
+        XCTAssertTrue(status.label.contains("test-mac"), "VoiceOver lost the publication source")
+        XCTAssertFalse(
+            status.label.contains("Couldn't refresh."), "A failed refresh appeared before the offline gesture"
+        )
+        XCTAssertTrue(app.buttons["settings-button"].exists, "Publication status displaced Settings")
+
+        let card = app.otherElements["provider-card-opencode"]
+        XCTAssertTrue(card.waitForExistence(timeout: 10), "The seeded cached provider did not render")
+        let dashboardScrollView = app.scrollViews.firstMatch
+        XCTAssertTrue(dashboardScrollView.waitForExistence(timeout: 5), "Dashboard scroll view did not render")
+        dashboardScrollView.swipeDown()
+
+        let failedStatus = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Couldn't refresh.")
+        ).firstMatch
+        XCTAssertTrue(failedStatus.waitForExistence(timeout: 10), "Failed refresh was not exposed to VoiceOver")
+        XCTAssertTrue(failedStatus.label.hasPrefix("Couldn't refresh."))
+        XCTAssertTrue(
+            status.label.localizedCaseInsensitiveContains("stale"), "Offline refresh hid the stale state"
+        )
+        XCTAssertTrue(status.label.contains("482h"), "Offline refresh replaced the publication age")
+        XCTAssertTrue(card.exists, "Offline refresh removed the cached provider")
     }
 }

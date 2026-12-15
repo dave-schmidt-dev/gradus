@@ -2,6 +2,25 @@ import CloudKit
 import Foundation
 import GradusKit
 
+struct BoundedAccountStatusSource: AccountStatusSource {
+    let source: AccountStatusSource
+    let timeoutSeconds: TimeInterval
+
+    init(
+        source: AccountStatusSource,
+        timeoutSeconds: TimeInterval = SyncDeadline.accountStatusSeconds
+    ) {
+        self.source = source
+        self.timeoutSeconds = timeoutSeconds
+    }
+
+    func currentAccountStatus() async throws -> CKAccountStatus {
+        try await SyncDeadline.withTimeout(seconds: timeoutSeconds) {
+            try await source.currentAccountStatus()
+        }
+    }
+}
+
 /// Static configuration and environment helpers: CloudKit dependency wiring,
 /// on-disk cache locations, UI-test/sample-data seeding, and the launch-mode
 /// predicates the scene and lifecycle methods gate on.
@@ -16,7 +35,9 @@ extension GradusiOSApp {
         let zoneID = CKRecordZone.ID(zoneName: CloudKitConstants.zoneName, ownerName: CKCurrentUserDefaultName)
         let database = container.privateCloudDatabase
         let fetcher = CKCloudFetcher(database: database, zoneID: zoneID)
-        let zoneChangesFetcher = CKZoneChangesFetcher(database: database, zoneID: zoneID)
+        let zoneChangesFetcher = CKZoneChangesFetcher(
+            database: database, zoneID: zoneID, cancellationEnabled: true
+        )
         let accountSource = ContainerAccountStatusSource(containerIdentifier: CloudKitConstants.containerIdentifier)
         let subscriptionManager = CKSubscriptionManager(
             database: CKSubscriptionDatabaseAdapter(database: database), zoneID: zoneID,

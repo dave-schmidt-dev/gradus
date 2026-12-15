@@ -17,7 +17,7 @@ import Testing
 // live/sample lifecycle transitions), all sharing fixtures declared in
 // DashboardViewModelSyncFixtures.swift.
 
-private actor DelayedZoneChangesFetcher: ZoneChangesFetcher {
+actor DelayedZoneChangesFetcher: ZoneChangesFetcher {
     private var continuation: CheckedContinuation<ZoneChangesOutcome, Never>?
     private(set) var requestStarted = false
 
@@ -43,7 +43,7 @@ private actor DelayedZoneChangesFetcher: ZoneChangesFetcher {
 /// Holds a full fetch after the view model has published its cached state.
 /// The test can therefore inspect the offline error before releasing the
 /// healthy CloudKit replacement, without sleeping or using a live account.
-private actor DelayedCloudFetcher: CloudFetcher {
+actor DelayedCloudFetcher: CloudFetcher {
     private let result: [ProviderStatus]
     private var continuation: CheckedContinuation<[ProviderStatus], Never>?
     private(set) var fetchStarted = false
@@ -100,7 +100,7 @@ private actor DelayedCloudFetcher: CloudFetcher {
     ))
 
     await suspendTask.value
-    await syncTask.value
+    #expect(await syncTask.value == .unchanged)
     #expect(viewModel.providers.map(\.providerName) == ["cached"])
     #expect(cache.loadChangeToken() == oldToken)
 }
@@ -131,7 +131,7 @@ private actor DelayedCloudFetcher: CloudFetcher {
     #expect(viewModel.providers.first?.errorMessage == "provider probe failed")
 
     await fetcher.releaseHealthyResult()
-    await syncTask.value
+    #expect(await syncTask.value)
 
     #expect(viewModel.providers.map(\.providerName) == ["copilot"])
     #expect(viewModel.providers.first?.ok == true)
@@ -202,6 +202,7 @@ private actor DelayedCloudFetcher: CloudFetcher {
 @MainActor
 @Test func changeTokenExpiredClearsTokenAndRetriesWithNil() async {
     let cache = syncTempCache()
+    try? cache.saveCachedStatuses([makeStatus("retired")], syncedAt: Date())
     try? cache.saveChangeToken(Data([9, 9]))
     let fetcher = MockZoneChangesFetcher(outcomes: [
         .changeTokenExpired,
@@ -212,6 +213,7 @@ private actor DelayedCloudFetcher: CloudFetcher {
 
     #expect(fetcher.tokensRequested == [Data([9, 9]), nil])
     #expect(viewModel.providers.map(\.providerName) == ["codex"])
+    #expect(cache.loadCachedStatuses().map(\.providerName) == ["codex"])
     #expect(cache.loadChangeToken() == Data([4, 5]))
 }
 
@@ -234,11 +236,12 @@ private actor DelayedCloudFetcher: CloudFetcher {
         let cache = syncTempCache()
         try cache.saveCachedStatuses([makeStatus("codex")], syncedAt: Date())
         try cache.saveChangeToken(Data([1]))
-        let fetcher = MockZoneChangesFetcher(outcomes: [outcome])
+        let fetcher = MockZoneChangesFetcher(outcomes: [outcome, outcome])
         let viewModel = makeViewModel(cache: cache, fetcher: fetcher)
-        await viewModel.handleRemoteNotification(diagnostics: adapter)
+        #expect(await viewModel.handleRemoteNotification(diagnostics: adapter) == .changed)
         #expect(viewModel.providers.isEmpty && viewModel.lastSyncedAt == nil)
         #expect(cache.loadChangeToken() == nil && cache.loadCachedStatuses().isEmpty)
+        #expect(await viewModel.handleRemoteNotification(diagnostics: adapter) == .unchanged)
         #expect(await adapter.flush() == .persisted)
         let events = try syncDiagnosticEvents(root)
         #expect(events.allSatisfy { $0["severity"] as? String == "INFO" })
@@ -356,7 +359,7 @@ private func syncDiagnosticEvents(_ root: URL) throws -> [[String: Any]] {
         await Task.yield()
     }
     await fetcher.release(.success(changed: [makeStatus("late")], deletedProviderNames: [], newToken: Data([8])))
-    await task.value
+    #expect(await task.value == .unchanged)
     await suspension.value
     #expect(viewModel.providers.map(\.providerName) == ["cached"])
     #expect(cache.loadChangeToken() == oldToken)

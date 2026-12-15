@@ -94,7 +94,7 @@ struct AppDelegateTests {
         var callbackCount = 0
         let delegate = AppDelegate(clearBadge: {})
         delegate.liveActivitySuppressed = true
-        delegate.onRemoteNotification = { callbackCount += 1 }
+        delegate.onRemoteNotification = { callbackCount += 1; return .changed }
 
         let result = await delegate.application(
             UIApplication.shared, didReceiveRemoteNotification: [:]
@@ -138,7 +138,7 @@ struct AppDelegateTests {
     func recordsAPNsRegistrationAndRemoteNotificationWithoutPersistingPayload() async throws {
         let diagnostics = PushDiagnostics(fileURL: diagnosticFileURL())
         let delegate = AppDelegate(clearBadge: {}, pushDiagnostics: diagnostics)
-        delegate.onRemoteNotification = {}
+        delegate.onRemoteNotification = { .changed }
 
         delegate.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data([0x01, 0x02]))
         let result = await delegate.application(
@@ -162,6 +162,54 @@ struct AppDelegateTests {
         #expect(!serialized.contains("private-payload"))
         #expect(!serialized.contains("private-account"))
         #expect(!serialized.contains("0102"))
+    }
+
+    @Test
+    func mapsUnchangedPushToNoDataAndSuccessReceipt() async throws {
+        let diagnostics = PushDiagnostics(fileURL: diagnosticFileURL())
+        let delegate = AppDelegate(clearBadge: {}, pushDiagnostics: diagnostics)
+        delegate.onRemoteNotification = { .unchanged }
+
+        let result = await delegate.application(
+            UIApplication.shared, didReceiveRemoteNotification: [:]
+        )
+
+        #expect(result == .noData)
+        #expect(try #require(diagnostics.loadReceipt()).events.last?.status == .success)
+    }
+
+    @Test
+    func mapsFailedPushToFailedReceipt() async throws {
+        let diagnostics = PushDiagnostics(fileURL: diagnosticFileURL())
+        let delegate = AppDelegate(clearBadge: {}, pushDiagnostics: diagnostics)
+        delegate.onRemoteNotification = { .failed }
+
+        let result = await delegate.application(
+            UIApplication.shared, didReceiveRemoteNotification: [:]
+        )
+
+        #expect(result == .failed)
+        #expect(try #require(diagnostics.loadReceipt()).events.last?.status == .failure)
+    }
+
+    @Test
+    func pushDeadlineWinsOverLateCallback() async throws {
+        let diagnostics = PushDiagnostics(fileURL: diagnosticFileURL())
+        let delegate = AppDelegate(
+            clearBadge: {}, pushDiagnostics: diagnostics, pushWorkBudgetSeconds: 0.01
+        )
+        var continuation: CheckedContinuation<BackgroundSyncOutcome, Never>?
+        delegate.onRemoteNotification = {
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        let result = await delegate.application(
+            UIApplication.shared, didReceiveRemoteNotification: [:]
+        )
+        continuation?.resume(returning: .changed)
+
+        #expect(result == .failed)
+        #expect(try #require(diagnostics.loadReceipt()).events.last?.status == .failure)
     }
 
     @Test

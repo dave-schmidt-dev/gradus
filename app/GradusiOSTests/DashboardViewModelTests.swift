@@ -158,3 +158,180 @@ private let fixedTestDate = Date(timeIntervalSince1970: 1_785_000_000)
     #expect(viewModel.connectedSourcePublishedAt == newerExhausted.publishedAt)
     #expect(viewModel.providers.map(\.providerName) == ["codex"])
 }
+
+private actor RecordingCloudFetcher: CloudFetcher {
+    private(set) var fetchCount = 0
+    let outcome: Result<[ProviderStatus], CloudFetcherError>
+
+    init(outcome: Result<[ProviderStatus], CloudFetcherError> = .success([])) {
+        self.outcome = outcome
+    }
+
+    func fetchAll() async throws -> [ProviderStatus] {
+        fetchCount += 1
+        return try outcome.get()
+    }
+}
+
+private func makePersistedCacheDirectory() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent(
+        "gradus-dashboard-cache-\(UUID().uuidString)", isDirectory: true
+    )
+}
+
+private func makePersistedCachedProvider() -> ProviderStatus {
+    ProviderStatus(
+        providerName: "codex",
+        providerDisplayName: "Codex",
+        ok: true,
+        errorMessage: nil,
+        windows: [
+            ProviderWindow(
+                id: "weekly", percentLeft: 76, resetISO: "2026-08-08T09:19:00-04:00",
+                windowHours: 168, paceDelta: -0.05
+            )
+        ],
+        data: [:],
+        observedAt: "2026-08-02T19:59:30-04:00",
+        snapshotUpdatedAt: "2026-08-02T20:00:00-04:00",
+        publishedAt: fixedTestDate
+    )
+}
+
+private func makePersistedCache(
+    _ statuses: [ProviderStatus] = [makePersistedCachedProvider()]
+) throws -> (URL, FileLocalCacheStore) {
+    let directory = makePersistedCacheDirectory()
+    if !statuses.isEmpty {
+        try FileLocalCacheStore(directory: directory).saveCachedStatuses(statuses, syncedAt: fixedTestDate)
+    }
+    return (directory, FileLocalCacheStore(directory: directory))
+}
+
+@MainActor
+@Test func legacyOptOutWithPersistedCacheAwaitsConfirmationWithoutWorkAndRestoresRows() async throws {
+    let cached = makePersistedCachedProvider()
+    let (cacheDirectory, cache) = try makePersistedCache([cached])
+    defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+
+    let suite = scratchSuiteName("required-icloud-cached")
+    let defaults = try #require(scratchDefaults(named: suite))
+    defer { removeScratchDefaultsSuite(suite) }
+    defaults.set(false, forKey: DashboardViewModel.syncEnabledKey)
+
+    let cloudFetcher = RecordingCloudFetcher(outcome: .success([makeStatus("remote")]))
+    let zoneFetcher = MockZoneChangesFetcher(
+        outcomes: [.success(changed: [makeStatus("remote")], deletedProviderNames: [], newToken: Data([1]))]
+    )
+    let viewModel = DashboardViewModel(
+        cache: cache, fetcher: cloudFetcher, zoneChangesFetcher: zoneFetcher, userDefaults: defaults
+    )
+    #expect(viewModel.requiredICloudMode == .awaitingConfirmation && !viewModel.syncEnabled)
+    #expect(viewModel.emptyState == .awaitingConfirmation && viewModel.providers == [cached])
+
+    viewModel.beginAccountAvailabilityCheck()
+    viewModel.accountAvailabilityCheckFailed()
+    viewModel.updateAccountStatus(.available)
+    await viewModel.reconcileLiveLifecycle()
+    #expect(await !viewModel.sync())
+    await viewModel.handleRemoteNotification()
+    #expect(await cloudFetcher.fetchCount == 0 && zoneFetcher.tokensRequested.isEmpty)
+    #expect(!viewModel.syncEnabled && viewModel.emptyState == .awaitingConfirmation)
+
+    viewModel.confirmRequiredICloud()
+    #expect(viewModel.requiredICloudMode == .confirmed && viewModel.syncEnabled)
+    #expect(viewModel.emptyState == nil && viewModel.providers == [cached])
+    #expect(cache.loadCachedStatuses() == [cached])
+
+    let relaunched = DashboardViewModel(cache: FileLocalCacheStore(directory: cacheDirectory), userDefaults: defaults)
+    #expect(relaunched.requiredICloudMode == .confirmed && relaunched.emptyState == nil)
+    #expect(relaunched.providers == [cached])
+}
+
+@MainActor
+@Test func sampleSessionStaysIsolatedFromAwaitingConfirmationLiveCache() throws {
+    let root = makePersistedCacheDirectory()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let cached = makePersistedCachedProvider()
+    let liveCache = FileLocalCacheStore(directory: root.appendingPathComponent("Live", isDirectory: true))
+    try liveCache.saveCachedStatuses([cached], syncedAt: fixedTestDate)
+
+    let liveSuite = scratchSuiteName("required-icloud-live-sample")
+    let liveDefaults = try #require(scratchDefaults(named: liveSuite))
+    defer { removeScratchDefaultsSuite(liveSuite) }
+    liveDefaults.set(false, forKey: DashboardViewModel.syncEnabledKey)
+
+    let sampleSuite = scratchSuiteName("required-icloud-sample-suite")
+    let sampleDefaults = try #require(scratchDefaults(named: sampleSuite))
+    defer { removeScratchDefaultsSuite(sampleSuite) }
+
+    let liveViewModel = DashboardViewModel(cache: liveCache, userDefaults: liveDefaults)
+    let sampleSession = SampleDataSession(
+        directory: SampleDataMode.storageDirectory(baseDirectory: root),
+        bundle: Bundle(for: AppDelegate.self),
+        defaults: sampleDefaults,
+        preferencesSuiteName: sampleSuite
+    )
+    #expect(sampleSession.viewModel.requiredICloudMode == .confirmed && sampleSession.viewModel.emptyState == nil)
+    #expect(!sampleSession.viewModel.providers.isEmpty && !sampleSession.viewModel.hasLiveLifecycleDependencies)
+
+    sampleSession.reset()
+    #expect(liveViewModel.requiredICloudMode == .awaitingConfirmation && !liveViewModel.syncEnabled)
+    #expect(liveViewModel.emptyState == .awaitingConfirmation && liveCache.loadCachedStatuses() == [cached])
+}
+
+@MainActor
+@Test func transientAndAccountStatesWithPersistedCachePreserveOfflineDashboard() async throws {
+    let cached = makePersistedCachedProvider()
+    let (cacheDirectory, cache) = try makePersistedCache([cached])
+    defer { try? FileManager.default.removeItem(at: cacheDirectory) }
+
+    let suite = scratchSuiteName("required-icloud-offline-cached")
+    let defaults = try #require(scratchDefaults(named: suite))
+    defer { removeScratchDefaultsSuite(suite) }
+
+    let viewModel = DashboardViewModel(
+        cache: cache,
+        fetcher: RecordingCloudFetcher(outcome: .failure(.fetchFailed)),
+        zoneChangesFetcher: MockZoneChangesFetcher(outcomes: [.failure]),
+        userDefaults: defaults
+    )
+    #expect(viewModel.iCloudAvailability == .checkingICloud && viewModel.emptyState == nil)
+    viewModel.updateAccountStatus(.temporarilyUnavailable)
+    #expect(viewModel.iCloudAvailability == .checkingICloud && viewModel.emptyState == nil)
+    viewModel.accountAvailabilityCheckFailed()
+    #expect(viewModel.iCloudAvailability == .tryAgain && viewModel.emptyState == nil)
+    viewModel.updateAccountStatus(.noAccount)
+    #expect(viewModel.iCloudAvailability == .noAccount && viewModel.emptyState == nil)
+    viewModel.updateAccountStatus(.restricted)
+    #expect(viewModel.iCloudAvailability == .restricted && viewModel.emptyState == nil)
+    viewModel.updateAccountStatus(.available)
+    #expect(await !viewModel.sync())
+    await viewModel.handleRemoteNotification()
+    #expect(viewModel.lastSyncFailed && viewModel.emptyState == nil)
+    #expect(viewModel.providers == [cached] && cache.loadCachedStatuses() == [cached])
+}
+
+@MainActor
+@Test func emptyCachePreservesAwaitingConfirmationAndDistinctRecoveryStates() throws {
+    let (emptyDirectory, emptyCache) = try makePersistedCache([])
+    defer { try? FileManager.default.removeItem(at: emptyDirectory) }
+
+    let suite = scratchSuiteName("required-icloud-empty-states")
+    let defaults = try #require(scratchDefaults(named: suite))
+    defer { removeScratchDefaultsSuite(suite) }
+    defaults.set(false, forKey: DashboardViewModel.syncEnabledKey)
+
+    let viewModel = DashboardViewModel(cache: emptyCache, userDefaults: defaults)
+    #expect(viewModel.emptyState == .awaitingConfirmation)
+    viewModel.confirmRequiredICloud()
+    #expect(viewModel.emptyState == .checkingICloud)
+    viewModel.accountAvailabilityCheckFailed()
+    #expect(viewModel.emptyState == .tryAgain)
+    viewModel.updateAccountStatus(.noAccount)
+    #expect(viewModel.emptyState == .notSignedIn)
+    viewModel.updateAccountStatus(.restricted)
+    #expect(viewModel.emptyState == .restricted)
+    viewModel.updateAccountStatus(.available)
+    #expect(viewModel.emptyState == .waitingForFirstPublish)
+}
