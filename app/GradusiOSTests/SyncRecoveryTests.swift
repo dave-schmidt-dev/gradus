@@ -106,6 +106,7 @@ private func recoveryModel(
     delta: ZoneChangesFetcher? = nil,
     warnings: WarningNotificationScheduling? = nil,
     widget: WidgetSnapshotPublisher? = nil,
+    recording: any SyncWakeRecording = NoopSyncWakeRecording(),
     timeout: TimeInterval = SyncDeadline.foregroundFetchSeconds,
     initialAccountStatus: CKAccountStatus = .available,
     test: String = #function
@@ -116,7 +117,7 @@ private func recoveryModel(
     let model = DashboardViewModel(
         cache: cache, fetcher: full, accountSource: accountSource, zoneChangesFetcher: delta,
         warningNotificationScheduler: warnings,
-        liveLifecycleGate: nil, widgetSnapshotPublisher: widget,
+        liveLifecycleGate: nil, widgetSnapshotPublisher: widget, syncWakeRecording: recording,
         initialAccountStatus: initialAccountStatus,
         userDefaults: defaults,
         syncFetchTimeoutSeconds: timeout
@@ -293,6 +294,7 @@ private func recoveryModel(
     let warningScheduler = RecoveryWarningScheduler()
     let store = RecordingWidgetStore()
     let reloader = RecordingTimelineReloader()
+    let wakeRecorder = BackgroundSyncWakeRecorder()
     let model = recoveryModel(
         cache: cache,
         delta: ImmediateZoneFetcher(outcome: .success(
@@ -300,23 +302,23 @@ private func recoveryModel(
             deletedProviderNames: [], newToken: Data([7])
         )),
         warnings: warningScheduler,
-        widget: WidgetSnapshotPublisher(store: store, timelineReloader: reloader)
+        widget: WidgetSnapshotPublisher(store: store, timelineReloader: reloader),
+        recording: wakeRecorder
     )
 
     let cachedWidget = store.snapshot
     let cachedReloads = reloader.reloadCount
     #expect(await model.handleRemoteNotification() == .failed)
-
     #expect(cachedWidget?.providerName == "cached")
     #expect(store.snapshot == cachedWidget)
     #expect(reloader.reloadCount == cachedReloads)
     #expect(model.providers.map(\.providerName) == ["cached"])
-    #expect(cache.backing.loadCachedStatuses().map(\.providerName) == ["cached"])
     #expect(model.providers.map(\.providerName) == cache.backing.loadCachedStatuses().map(\.providerName))
     #expect(cache.backing.loadChangeToken() == oldToken)
-    #expect(cache.statusWriteCount == writesBeforeSync + 1)
+    #expect(cache.statusWriteCount == writesBeforeSync + 1 && model.lastSyncFailed)
     #expect(warningScheduler.count == 0)
-    #expect(model.lastSyncFailed)
+    let diskCommits = wakeRecorder.events.filter { $0.stage == .diskCommit }
+    #expect(diskCommits.map(\.outcome) == [.storageFailure])
 }
 
 @MainActor

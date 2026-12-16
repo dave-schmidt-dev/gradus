@@ -64,8 +64,13 @@ struct GradusiOSApp: App {
         let dependencies = launchSampleMode || Self.isUITesting
             ? CloudKitDependencies.offline
             : Self.makeCloudKitDependencies()
-        let warningNotificationScheduler = LocalWarningNotificationScheduler()
-        let notificationAuthorizationSource = Self.makeNotificationAuthorizationSource(fixture: uiTestFixture)
+        let syncWakeRecording: any SyncWakeRecording = launchSampleMode || Self.isUITesting
+            ? NoopSyncWakeRecording() : Self.syncWakeHistory
+        let warningNotificationScheduler: WarningNotificationScheduling? = launchSampleMode || Self.isUITesting
+            ? nil : LocalWarningNotificationScheduler()
+        let notificationAuthorizationSource = Self.makeNotificationAuthorizationSource(
+            fixture: uiTestFixture, isInert: launchSampleMode || Self.isUITesting
+        )
         let widgetSnapshotPublisher = Self.makeWidgetSnapshotPublisher(
             isUITesting: Self.isUITesting,
             sampleDataModeEnabled: launchSampleMode
@@ -75,10 +80,12 @@ struct GradusiOSApp: App {
             cache: cache, fetcher: dependencies.fetcher, accountSource: dependencies.accountSource,
             zoneChangesFetcher: dependencies.zoneChangesFetcher, subscriptionManager: dependencies.subscriptionManager,
             warningNotificationScheduler: warningNotificationScheduler,
-            resetNotificationScheduler: Self.isUITesting ? nil : LocalResetNotificationScheduler(),
+            resetNotificationScheduler: launchSampleMode || Self.isUITesting
+                ? nil : LocalResetNotificationScheduler(),
             notificationAuthorizationSource: notificationAuthorizationSource,
             liveLifecycleGate: liveLifecycleGate,
-            widgetSnapshotPublisher: widgetSnapshotPublisher
+            widgetSnapshotPublisher: widgetSnapshotPublisher,
+            syncWakeRecording: syncWakeRecording
         )
         uiTestFixture?.apply(to: viewModel)
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -102,7 +109,9 @@ struct GradusiOSApp: App {
         )
 
         Self.configureDelegate(
-            appDelegate, viewModel: viewModel, liveActivitySuppressed: launchSampleMode || uiTestFixture != nil
+            appDelegate, viewModel: viewModel,
+            liveActivitySuppressed: launchSampleMode || uiTestFixture != nil,
+            syncWakeRecording: syncWakeRecording
         )
     }
 
@@ -128,13 +137,10 @@ struct GradusiOSApp: App {
             }
             .task {
                 if Self.isUITesting {
-                    // Fixtures use a deterministic authorization source;
-                    // this reads it without performing any live lifecycle
-                    // work or prompting for permission.
                     await viewModel.refreshNotificationAuthorization()
                     return
                 }
-                guard Self.shouldRunLiveLifecycle(
+                guard scenePhase == .active, Self.shouldRunLiveLifecycle(
                     isUITesting: Self.isUITesting,
                     sampleDataModeEnabled: sampleModeActive,
                     syncEnabled: viewModel.syncEnabled
@@ -144,19 +150,19 @@ struct GradusiOSApp: App {
             }
             .onChange(of: sampleModeActive) { active in
                 appDelegate.liveActivitySuppressed = active
+                appDelegate.scheduleBackgroundRefresh(source: .scene)
                 guard !active, !Self.isUITesting else { return }
                 liveLifecycleGate.resume()
                 Task { await startLiveLifecycle() }
             }
             .onChange(of: scenePhase) { phase in
-                // The only way to change notification permission is to
-                // leave for iOS Settings and come back, so `.active` is
-                // exactly when the cached answer can have gone stale --
-                // and re-reading it on every foreground is what makes the
-                // Settings deep link above self-clearing.
                 if phase == .background {
+                    appDelegate.liveSceneDidEnterBackground()
                     presenceLifecycle.stop()
                     return
+                }
+                if phase == .active {
+                    appDelegate.liveSceneDidBecomeActive()
                 }
                 guard phase == .active,
                       Self.shouldRunLiveLifecycle(
@@ -172,7 +178,9 @@ struct GradusiOSApp: App {
                 }
             }
             .onChange(of: viewModel.syncEnabled) { enabled in
+                appDelegate.scheduleBackgroundRefresh(source: .scene)
                 guard enabled,
+                      scenePhase == .active,
                       Self.shouldRunLiveLifecycle(
                           isUITesting: Self.isUITesting,
                           sampleDataModeEnabled: sampleModeActive,
@@ -182,12 +190,6 @@ struct GradusiOSApp: App {
                 Task { await startLiveLifecycle() }
             }
             .onChange(of: viewModel.notificationsEnabled) { enabled in
-                // P5/T5.1: re-runs live subscription reconciliation when
-                // notifications are flipped on mid-session (e.g. from
-                // Settings while sync is already active) -- turning off
-                // is handled separately, success-gated, by
-                // `DashboardViewModel.setNotificationsEnabled(_:)`
-                // itself calling `unsubscribeFromWarnings()` directly.
                 updateVisibleAlertPermission()
                 guard enabled,
                       Self.shouldRunLiveLifecycle(
@@ -215,10 +217,11 @@ struct GradusiOSApp: App {
 /// each call site in `init()`.
 extension GradusiOSApp {
     private static func makeNotificationAuthorizationSource(
-        fixture: GradusUITestFixture?
+        fixture: GradusUITestFixture?,
+        isInert: Bool
     ) -> NotificationAuthorizationSource {
-        fixture.map { GradusUITestAuthSource(authorization: $0.notificationAuthorization) }
-            ?? SystemNotificationAuthorizationSource()
+        if let fixture { return GradusUITestAuthSource(authorization: fixture.notificationAuthorization) }
+        return isInert ? InertNotificationAuthorizationSource() : SystemNotificationAuthorizationSource()
     }
 
     /// PM-16: mid-session account-status reset (sign-out/switch-account while
@@ -249,9 +252,14 @@ extension GradusiOSApp {
     private static func configureDelegate(
         _ delegate: AppDelegate,
         viewModel: DashboardViewModel,
-        liveActivitySuppressed: Bool
+        liveActivitySuppressed: Bool,
+        syncWakeRecording: any SyncWakeRecording
     ) {
         delegate.liveActivitySuppressed = liveActivitySuppressed
+        delegate.syncWakeRecording = syncWakeRecording
+        delegate.backgroundRefreshCoordinator = makeBackgroundRefreshCoordinator(
+            delegate: delegate, viewModel: viewModel
+        )
         // Must be set before launch finishes so foreground alerts present.
         UNUserNotificationCenter.current().delegate = delegate
         delegate.onRemoteNotification = {
@@ -292,7 +300,7 @@ extension GradusiOSApp {
     /// All visible local alerts share one iOS permission. Each feature keeps
     /// its own persisted consent; no reset toggle changes CloudKit push work.
     private func updateVisibleAlertPermission() {
-        guard !sampleModeActive, !Self.isUITesting else { return }
+        guard scenePhase == .active, !sampleModeActive, !Self.isUITesting else { return }
         appDelegate.setWarningAlertsEnabled(
             viewModel.notificationsEnabled || viewModel.bankedResetAlertsEnabled
                 || viewModel.usageRefillAlertsEnabled,
@@ -306,7 +314,7 @@ extension GradusiOSApp {
     /// is explicit because changing the sample state is not guaranteed to
     /// recreate the surrounding scene task.
     private func startLiveLifecycle() async {
-        guard !sampleModeActive, liveLifecycleGate.isLive else { return }
+        guard scenePhase == .active, !sampleModeActive, liveLifecycleGate.isLive else { return }
         viewModel.beginAccountAvailabilityCheck()
         await liveLifecycleGate.withOperation { operationEpoch in
             guard liveLifecycleGate.isCurrent(operationEpoch) else { return }
@@ -343,7 +351,7 @@ extension GradusiOSApp {
     /// and live reconciliation after the user has corrected their Apple
     /// Account or connectivity outside the app.
     private func retryLiveLifecycle() {
-        guard Self.shouldRunLiveLifecycle(
+        guard scenePhase == .active, Self.shouldRunLiveLifecycle(
             isUITesting: Self.isUITesting,
             sampleDataModeEnabled: sampleModeActive,
             syncEnabled: viewModel.syncEnabled

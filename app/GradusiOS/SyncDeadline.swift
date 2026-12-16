@@ -20,6 +20,9 @@ enum SyncDeadline {
     static let accountStatusSeconds: TimeInterval = 5
     static let subscriptionSeconds: TimeInterval = 3
     static let backgroundPushSeconds: TimeInterval = 20
+    static let scheduledRefreshSeconds: TimeInterval = 25
+    static let scheduledRearmSeconds: TimeInterval = 3
+    static let scheduledRecentReceiptSeconds: TimeInterval = 180
 
     static func withTimeout<Value: Sendable>(
         seconds: TimeInterval,

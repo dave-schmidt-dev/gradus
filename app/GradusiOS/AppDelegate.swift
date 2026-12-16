@@ -119,37 +119,24 @@ public struct NoopPushDiagnostics: PushDiagnosticsRecording {
     public func record(stage _: PushDiagnosticStage, status _: PushDiagnosticStatus) {}
 }
 
-/// Bridges UIKit's remote-notification delegate callbacks (T4.1/T4.2) into
-/// the SwiftUI app -- SwiftUI's `App` protocol has no equivalent hook, so
-/// this is wired in via `@UIApplicationDelegateAdaptor`. Both subscriptions
-/// deliver through this same content-available path; the app-side sync
-/// decides whether a warning transition warrants a local notification.
+/// Bridges UIKit's remote-notification delegate callbacks into the SwiftUI
+/// app via `@UIApplicationDelegateAdaptor`.
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    /// Set while the local sample flow is active. This blocks remote pushes
-    /// from reaching the live view model; sample mode has no live lifecycle.
+    /// Set while the local sample flow is active; blocks remote pushes.
     var liveActivitySuppressed = CommandLine.arguments.contains(SampleDataMode.launchArgument)
     var onRemoteNotification: (@MainActor () async -> BackgroundSyncOutcome)?
     var onRemoteRegistrationFailure: (() -> Void)?
+    var backgroundRefreshCoordinator: BackgroundRefreshCoordinator?
+    var syncWakeRecording: any SyncWakeRecording = NoopSyncWakeRecording()
 
     /// Fires once the first-launch permission prompt has been answered,
-    /// whichever way it went.
-    ///
-    /// Without this, a first-launch *denial* stays invisible: the app's
-    /// `.task` reads the authorization state concurrently with the prompt
-    /// being answered, so it sees `.notDetermined`, and the only other read
-    /// is a `scenePhase` return to `.active` -- which a permission alert does
-    /// not necessarily produce, since the app never leaves the foreground for
-    /// it. A user who taps "Don't Allow" would otherwise see no warning in
-    /// Settings until some unrelated background/foreground cycle. This
-    /// notifies rather than passing the prompt's own `granted` flag along, so
-    /// the displayed state still comes from `notificationSettings()` on every
-    /// read instead of a cached copy of one moment's answer.
+    /// whichever way it went. The app's `.task` reads the authorization state
+    /// concurrently with the prompt, so without this a denial stays invisible.
     var onAuthorizationResolved: (() -> Void)?
 
-    /// The app's alert choice is deliberately separate from APNs registration.
-    /// `off` is the default for a fresh install; a permission request is only
-    /// started after the Warning alerts control is enabled.
+    /// The alert choice is deliberately separate from APNs registration; a
+    /// prompt only starts after the Warning alerts control is enabled.
     private(set) var warningAlertAuthorization: NotificationAuthorization = .off
 
     private let clearBadge: (UIApplication) -> Void
@@ -157,17 +144,19 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private let registerForRemoteNotifications: @MainActor (UIApplication) -> Void
     private let pushDiagnostics: any PushDiagnosticsRecording
     private let pushWorkBudgetSeconds: TimeInterval
+    private let now: () -> Date
+    private let launchingInBackground: @MainActor (UIApplication) -> Bool
 
-    /// Requests notification authorization and calls back once the prompt has
-    /// been answered. Injected so the launch path can be exercised in a unit
-    /// test without a real prompt (which no test can answer) and without a
-    /// real APNs registration attempt.
+    /// Injected so the launch path can be exercised in a unit test without a
+    /// real prompt (which no test can answer) or a real registration attempt.
     private let requestNotificationAuthorization: (UIApplication, @escaping (Bool) -> Void) -> Void
     private var liveLifecycleStarted = false
     private var warningAlertIntentGeneration: UInt64 = 0
     private var warningAlertsEnabled = false
-    private var remoteRegistrationStarted = false
-    private var remoteRegistrationFailed = false
+    private(set) var remoteRegistrationPendingSince: Date?
+    private var remoteRegistrationSource: SyncWakeSource = .launch
+    private var remoteRegistrationSucceeded = false
+    private var deferredBadgeClearPending = false
 
     private static let systemNotificationAuthorizationRequest:
         (UIApplication, @escaping (Bool) -> Void) -> Void = { _, resolved in
@@ -180,28 +169,36 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
         }
 
+    /// Real APNs registration is inert on simulators and in hosted tests.
+    private static var systemRemoteRegistrationIsInert: Bool {
+        #if targetEnvironment(simulator)
+            true
+        #else
+            GradusiOSApp.isUITesting
+        #endif
+    }
+
     override init() {
-        // AppDelegate is constructed before the SwiftUI App initializer. Run
-        // the synchronous migration here too so launch cannot interpret the
-        // legacy Boolean before the required-iCloud authority is committed.
+        // Constructed before the SwiftUI App initializer: run the migration
+        // here so launch cannot read the legacy Boolean early.
         _ = RequiredICloudMigration.migrate(
             defaults: .standard, legacyKey: DashboardViewModel.syncEnabledKey
         )
         clearBadge = { application in
-            // `setBadgeCount` is the modern notification-center API, while
-            // `applicationIconBadgeNumber` clears a stale badge left by an
-            // earlier app version immediately. Both are needed because a
-            // foreground transition can otherwise leave the SpringBoard
-            // icon out of sync with UserNotifications' count.
+            // `setBadgeCount` is the modern API; `applicationIconBadgeNumber`
+            // also clears a stale badge left by an earlier app version.
             application.applicationIconBadgeNumber = 0
             UNUserNotificationCenter.current().setBadgeCount(0) { _ in }
         }
         requestNotificationAuthorization = Self.systemNotificationAuthorizationRequest
         registerForRemoteNotifications = { application in
+            guard !Self.systemRemoteRegistrationIsInert else { return }
             application.registerForRemoteNotifications()
         }
         pushDiagnostics = GradusiOSApp.pushDiagnostics
         pushWorkBudgetSeconds = SyncDeadline.backgroundPushSeconds
+        now = { Date() }
+        launchingInBackground = { $0.applicationState == .background }
         liveModeEnabled = {
             RequiredICloudMigration.migrate(
                 defaults: .standard, legacyKey: DashboardViewModel.syncEnabledKey
@@ -214,11 +211,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         clearBadge: @escaping () -> Void,
         requestNotificationAuthorization: @escaping (UIApplication, @escaping (Bool) -> Void) -> Void = { _, _ in },
         liveModeEnabled: @escaping () -> Bool = { true },
-        registerForRemoteNotifications: @escaping @MainActor (UIApplication) -> Void = { application in
-            application.registerForRemoteNotifications()
-        },
+        registerForRemoteNotifications: @escaping @MainActor (UIApplication) -> Void = { _ in },
         pushDiagnostics: any PushDiagnosticsRecording = NoopPushDiagnostics(),
-        pushWorkBudgetSeconds: TimeInterval = SyncDeadline.backgroundPushSeconds
+        pushWorkBudgetSeconds: TimeInterval = SyncDeadline.backgroundPushSeconds,
+        now: @escaping () -> Date = { Date() },
+        launchingInBackground: @escaping @MainActor (UIApplication) -> Bool = { _ in false }
     ) {
         self.clearBadge = { _ in clearBadge() }
         self.requestNotificationAuthorization = requestNotificationAuthorization
@@ -226,40 +223,59 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         self.registerForRemoteNotifications = registerForRemoteNotifications
         self.pushDiagnostics = pushDiagnostics
         self.pushWorkBudgetSeconds = pushWorkBudgetSeconds
+        self.now = now
+        self.launchingInBackground = launchingInBackground
         super.init()
     }
 
     func application(
         _ application: UIApplication, didFinishLaunchingWithOptions _: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
-        // A fresh install starts live, but alert presentation is an explicit
-        // Warning alerts choice and must not delay remote registration.
-        guard liveModeEnabled() else { return true }
-        beginLiveLifecycle(application)
+        registerBackgroundRefreshHandler()
+        beginLiveLifecycle(application, source: .launch)
+        scheduleBackgroundRefresh(source: .launch)
         return true
     }
 
-    /// Starts the live notification side of the app lifecycle after an
-    /// explicit live-mode choice. Idempotent because launch and the sample
-    /// exit transition can both reach this boundary.
+    /// Every live entry can retry explicit failures independently of one-time startup.
     func beginLiveLifecycle() {
         beginLiveLifecycle(UIApplication.shared)
     }
 
-    func beginLiveLifecycle(_ application: UIApplication) {
-        guard !liveActivitySuppressed, !liveLifecycleStarted else { return }
-        liveLifecycleStarted = true
-        clearBadge(application)
-        registerIfLive(application: application)
+    func beginLiveLifecycle(_ application: UIApplication, source: SyncWakeSource = .scene) {
+        guard !liveActivitySuppressed else { return }
+        if !liveLifecycleStarted {
+            liveLifecycleStarted = true
+            deferredBadgeClearPending = launchingInBackground(application)
+            if !deferredBadgeClearPending { clearBadge(application) }
+        }
+        guard liveModeEnabled() else { return }
+        registerIfEligible(application, source: source)
     }
 
-    /// Kept as a compatibility seam for the sample transition. Alert consent
-    /// is no longer part of live lifecycle quiescence, so this never waits.
+    func liveSceneDidEnterBackground() {
+        deferredBadgeClearPending = true
+        scheduleBackgroundRefresh(source: .scene)
+    }
+
+    func liveSceneDidBecomeActive() {
+        scheduleBackgroundRefresh(source: .scene)
+        guard !liveActivitySuppressed else { return }
+        let application = UIApplication.shared
+        if deferredBadgeClearPending {
+            deferredBadgeClearPending = false
+            clearBadge(application)
+        }
+        guard liveModeEnabled() else { return }
+        registerIfEligible(application)
+        syncWakeRecording.record(source: .scene, stage: .activeScene, outcome: .success)
+    }
+
+    /// Compatibility seam for the sample transition; never waits on consent.
     func awaitAuthorizationResolution() async {}
 
-    /// Applies the current user-visible Warning alerts choice. Every request
-    /// carries a generation, so a late system completion cannot restore an
-    /// older choice after the user has tapped the control again.
+    /// Applies the user-visible Warning alerts choice. Every request carries
+    /// a generation, so a late completion cannot restore an older choice.
     func setWarningAlertsEnabled(
         _ enabled: Bool,
         knownAuthorization: NotificationAuthorization? = nil,
@@ -267,8 +283,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     ) {
         let application = application ?? UIApplication.shared
         // Turning on a second visible alert while the shared iOS prompt is
-        // already open must keep the first completion valid. Only a genuine
-        // off transition cancels that in-flight intent.
+        // already open must keep the first completion valid.
         if enabled, warningAlertsEnabled, warningAlertAuthorization == .requesting {
             return
         }
@@ -302,8 +317,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         }
     }
 
-    /// Keeps the delegate's recovery state synchronized with the authoritative
-    /// `notificationSettings()` read performed by the view model.
+    /// Syncs recovery state with the view model's authoritative settings read.
     func updateWarningAlertAuthorization(_ authorization: NotificationAuthorization) {
         guard warningAlertsEnabled else {
             warningAlertAuthorization = .off
@@ -313,24 +327,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         warningAlertAuthorization = authorization
     }
 
-    private func registerIfLive(application: UIApplication) {
-        guard !liveActivitySuppressed, !remoteRegistrationStarted else { return }
-        remoteRegistrationStarted = true
-        remoteRegistrationFailed = false
+    private func registerIfEligible(_ application: UIApplication, source: SyncWakeSource = .scene) {
+        guard liveLifecycleStarted, !liveActivitySuppressed, liveModeEnabled(),
+              remoteRegistrationPendingSince == nil, !remoteRegistrationSucceeded
+        else { return }
+        remoteRegistrationPendingSince = now()
+        remoteRegistrationSource = source
         registerForRemoteNotifications(application)
-    }
-
-    func applicationWillEnterForeground(_ application: UIApplication) {
-        guard !liveActivitySuppressed else { return }
-        clearBadge(application)
-        if remoteRegistrationFailed {
-            registerIfLive(application: application)
-        }
-    }
-
-    func applicationDidBecomeActive(_ application: UIApplication) {
-        guard !liveActivitySuppressed else { return }
-        clearBadge(application)
     }
 
     func application(_: UIApplication, didReceiveRemoteNotification _: [AnyHashable: Any]) async
@@ -341,6 +344,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     private func handleRemoteNotificationOnMainActor() async -> UIBackgroundFetchResult {
         guard !liveActivitySuppressed else { return .noData }
         pushDiagnostics.record(stage: .remoteNotificationEntry, status: .received)
+        syncWakeRecording.record(source: .push, stage: .push, outcome: .success)
         let outcome = try? await SyncDeadline.withTimeout(seconds: pushWorkBudgetSeconds) { [weak self] in
             guard let self else { return BackgroundSyncOutcome.unchanged }
             return await onRemoteNotification?() ?? .unchanged
@@ -348,40 +352,49 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         switch outcome {
         case .some(.changed):
             pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .newData)
+            syncWakeRecording.record(source: .push, stage: .completion, outcome: .changed)
             return .newData
         case .some(.unchanged):
             pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .success)
+            syncWakeRecording.record(source: .push, stage: .completion, outcome: .unchanged)
             return .noData
         case .some(.failed), .none:
             pushDiagnostics.record(stage: .remoteNotificationCompletion, status: .failure)
+            syncWakeRecording.record(source: .push, stage: .completion, outcome: .failure)
             return .failed
         }
     }
 
     func application(_: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken _: Data) {
+        remoteRegistrationPendingSince = nil
+        remoteRegistrationSucceeded = true
         pushDiagnostics.record(stage: .apnsRegistration, status: .success)
+        syncWakeRecording.record(source: remoteRegistrationSource, stage: .registration, outcome: .success)
     }
 
     func application(_: UIApplication, didFailToRegisterForRemoteNotificationsWithError _: Error) {
-        // Keep the error non-sensitive. Foreground entry retries once per
-        // lifecycle opportunity; on-demand sync remains available meanwhile.
-        remoteRegistrationStarted = false
-        remoteRegistrationFailed = true
+        // Keep the error non-sensitive; live scene entry retries after a failure.
+        remoteRegistrationPendingSince = nil
+        remoteRegistrationSucceeded = false
         pushDiagnostics.record(stage: .apnsRegistration, status: .failure)
+        syncWakeRecording.record(source: remoteRegistrationSource, stage: .registration, outcome: .failure)
         onRemoteRegistrationFailure?()
     }
 }
 
-/// Without a delegate, iOS silently drops every local notification posted
-/// while Gradus is in the foreground. Launch, foreground, and pull-to-refresh
-/// syncs all run in the foreground and advance the reset cursors, so their
-/// warning and reset alerts were consumed without ever being shown.
-extension AppDelegate: UNUserNotificationCenterDelegate {
-    static let foregroundPresentationOptions: UNNotificationPresentationOptions = [.banner, .list, .sound]
+/// Legacy UIKit foreground callbacks kept for compatibility; SwiftUI apps
+/// never receive them, so the scene wiring calls `liveSceneDidBecomeActive`.
+extension AppDelegate {
+    func applicationWillEnterForeground(_ application: UIApplication) {
+        guard !liveActivitySuppressed else { return }
+        clearBadge(application)
+        registerIfEligible(application)
+        scheduleBackgroundRefresh(source: .scene)
+    }
 
-    nonisolated func userNotificationCenter(
-        _: UNUserNotificationCenter, willPresent _: UNNotification
-    ) async -> UNNotificationPresentationOptions {
-        Self.foregroundPresentationOptions
+    func applicationDidBecomeActive(_ application: UIApplication) {
+        guard !liveActivitySuppressed else { return }
+        clearBadge(application)
+        scheduleBackgroundRefresh(source: .scene)
     }
 }

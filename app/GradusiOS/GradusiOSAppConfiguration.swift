@@ -1,6 +1,11 @@
+import BackgroundTasks
 import CloudKit
 import Foundation
 import GradusKit
+
+struct InertNotificationAuthorizationSource: NotificationAuthorizationSource {
+    func currentAuthorization() async -> NotificationAuthorization { .notDetermined }
+}
 
 struct BoundedAccountStatusSource: AccountStatusSource {
     let source: AccountStatusSource
@@ -27,9 +32,10 @@ struct BoundedAccountStatusSource: AccountStatusSource {
 extension GradusiOSApp {
     /// Both independent lifecycle paths write to this one private receipt.
     static let pushDiagnostics: any PushDiagnosticsRecording = PushDiagnostics(directory: cacheDirectory())
+    static let syncWakeHistory: any SyncWakeRecording = SyncWakeHistory(directory: cacheDirectory())
 
     static func makeCloudKitDependencies() -> CloudKitDependencies {
-        guard CloudKitRuntimeConfiguration.currentValue else { return .offline }
+        guard CloudKitRuntimeConfiguration.currentValue, !isXcodeGenTesting else { return .offline }
 
         let container = CKContainer(identifier: CloudKitConstants.containerIdentifier)
         let zoneID = CKRecordZone.ID(zoneName: CloudKitConstants.zoneName, ownerName: CKCurrentUserDefaultName)
@@ -114,6 +120,79 @@ extension GradusiOSApp {
         !isUITesting && !sampleDataModeEnabled && syncEnabled
     }
 
+    static var canRegisterBackgroundRefreshHandler: Bool {
+        #if targetEnvironment(simulator)
+            false
+        #else
+            shouldUseProductionBackgroundRefresh(
+                isSimulator: false,
+                environment: ProcessInfo.processInfo.environment,
+                hasFixture: GradusUITestFixture.current != nil,
+                bundleIdentifier: Bundle.main.bundleIdentifier
+            )
+        #endif
+    }
+
+    static func shouldUseProductionBackgroundRefresh(
+        isSimulator: Bool,
+        environment: [String: String],
+        hasFixture: Bool,
+        bundleIdentifier: String?
+    ) -> Bool {
+        let hasUITestMarker = environment["GRADUS_UITEST_SEED_JSON"] != nil
+            || environment[GradusUITestFixture.environmentKey] != nil
+        return shouldRegisterBackgroundRefreshHandler(
+            isSimulator: isSimulator,
+            isTesting: hasFixture || hasUITestMarker || isXcodeGenTesting(environment: environment),
+            bundleIdentifier: bundleIdentifier
+        )
+    }
+
+    static func shouldRegisterBackgroundRefreshHandler(
+        isSimulator: Bool,
+        isTesting: Bool,
+        bundleIdentifier: String?
+    ) -> Bool {
+        !isSimulator && !isTesting && bundleIdentifier == "com.zerodelta.gradus.ios"
+    }
+
+    @MainActor
+    static func makeBackgroundRefreshCoordinator(
+        delegate: AppDelegate,
+        viewModel: DashboardViewModel
+    ) -> BackgroundRefreshCoordinator {
+        let canUseSystemScheduler = canRegisterBackgroundRefreshHandler
+        let scheduler: any BackgroundRefreshScheduling = canUseSystemScheduler
+            ? SystemBackgroundRefreshScheduler() : InertBackgroundRefreshScheduler()
+        let register: BackgroundRefreshCoordinator.Register? = canUseSystemScheduler
+            ? { handler in
+                BGTaskScheduler.shared.register(
+                    forTaskWithIdentifier: SystemBackgroundRefreshScheduler.identifier,
+                    using: nil, launchHandler: { task in
+                        guard let appRefreshTask = task as? BGAppRefreshTask else {
+                            task.setTaskCompleted(success: false)
+                            return
+                        }
+                        handler(UIKitBackgroundRefreshTaskControl(appRefreshTask))
+                    }
+                )
+            } : nil
+        return BackgroundRefreshCoordinator(
+            scheduler: scheduler, recording: viewModel.syncWakeRecording,
+            isEligible: { [weak delegate, weak viewModel] in
+                guard let delegate, let viewModel else { return false }
+                return !delegate.liveActivitySuppressed
+                    && viewModel.requiredICloudMode.allowsLiveWork
+                    && viewModel.syncEnabled
+            },
+            read: { [weak viewModel] in
+                guard let viewModel else { return .cancelled }
+                return await viewModel.handleScheduledBackgroundRefresh()
+            },
+            register: register
+        )
+    }
+
     static var isDebugBuild: Bool {
         #if DEBUG
             true
@@ -141,7 +220,16 @@ extension GradusiOSApp {
     /// skipping these calls under UI tests removes a source of flakiness
     /// without weakening what's under test.
     static var isUITesting: Bool {
-        ProcessInfo.processInfo.environment["GRADUS_UITEST_SEED_JSON"] != nil
+        isXcodeGenTesting
+            || ProcessInfo.processInfo.environment["GRADUS_UITEST_SEED_JSON"] != nil
             || GradusUITestFixture.current != nil
+    }
+
+    static var isXcodeGenTesting: Bool {
+        isXcodeGenTesting(environment: ProcessInfo.processInfo.environment)
+    }
+
+    static func isXcodeGenTesting(environment: [String: String]) -> Bool {
+        environment["GRADUS_XCODEGEN_TESTING"] == "1"
     }
 }

@@ -132,26 +132,49 @@ public extension DashboardViewModel {
     @discardableResult
     func handleBackgroundRemoteNotification() async -> BackgroundSyncOutcome {
         guard requiredICloudMode.allowsLiveWork, syncEnabled, liveLifecycleGate?.isLive != false else {
+            syncWakeRecording.record(source: .push, stage: .skip, outcome: .skipped)
             return .unchanged
         }
-        guard await refreshNotificationAuthorizationResult() else {
+        let preflight = await scheduledPreflight(
+            generation: syncRequestState.generation, mode: requiredICloudMode,
+            refreshAvailableAccount: false,
+            statusTimeoutSeconds: min(SyncDeadline.accountStatusSeconds, syncFetchTimeoutSeconds)
+        )
+        switch preflight {
+        case .ready:
+            syncWakeRecording.record(source: .push, stage: .preflight, outcome: .success)
+            return await handleRemoteNotification()
+        case .unavailable: return completeUnavailableBackgroundPushPreflight()
+        case .cancelled:
+            syncWakeRecording.record(source: .push, stage: .cancellation, outcome: .cancelled)
+            if Task.isCancelled {
+                noteLiveLifecycleFailure()
+                return .failed
+            }
+            return .unchanged
+        case .failed:
+            noteLiveLifecycleFailure()
+            syncWakeRecording.record(source: .push, stage: .preflight, outcome: .failure)
+            return .failed
+        case .timedOut:
+            noteLiveLifecycleFailure()
+            syncWakeRecording.record(source: .push, stage: .preflight, outcome: .timedOut)
+            syncWakeRecording.record(source: .push, stage: .timeout, outcome: .timedOut)
+            return .failed
+        }
+    }
+
+    private func completeUnavailableBackgroundPushPreflight() -> BackgroundSyncOutcome {
+        syncWakeRecording.record(source: .push, stage: .preflight, outcome: .unavailable)
+        switch accountStatus {
+        case .noAccount, .restricted, .available: return .unchanged
+        case .couldNotDetermine, .temporarilyUnavailable:
+            noteLiveLifecycleFailure()
+            return .failed
+        @unknown default:
             noteLiveLifecycleFailure()
             return .failed
         }
-        guard !Task.isCancelled else { return .unchanged }
-        if accountStatus != .available {
-            guard await refreshAccountStatusResult() else {
-                noteLiveLifecycleFailure()
-                return .failed
-            }
-            guard !Task.isCancelled else { return .unchanged }
-            if accountStatus == .couldNotDetermine || accountStatus == .temporarilyUnavailable {
-                noteLiveLifecycleFailure()
-                return .failed
-            }
-        }
-        guard !Task.isCancelled, accountStatus == .available else { return .unchanged }
-        return await handleRemoteNotification()
     }
 }
 

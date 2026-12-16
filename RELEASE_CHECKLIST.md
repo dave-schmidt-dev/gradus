@@ -358,3 +358,49 @@ installed candidate:
 
 This gate is deliberately separate from the automated suite; it is evidence a
 signed binary produced, not something a unit test can assert.
+
+## Live iOS background-sync physical verification gate (separately authorized)
+
+Run this protocol only after the release owner authorizes signed-device
+testing. Record the results privately against the candidate. Simulator runs
+and automated gate receipts do not satisfy this check. Private diagnostic files (`sync-wake-history.json` and
+`push-diagnostics.json`) must never be pasted into documentation, issues, or
+release notes.
+
+- [ ] **Verify the build.** On the signed physical iOS build, confirm the
+  exact `CFBundleShortVersionString` and `CFBundleVersion`, confirm
+  `UIBackgroundModes` includes `fetch` and `remote-notification`, and confirm
+  `com.zerodelta.gradus.ios.refresh` is declared in the `GradusiOS` host app
+  only. Confirm `GradusWidget.appex` declares no background modes, refresh
+  identifiers, CloudKit, APS, network, or credential access.
+- [ ] **Verify scheduling.** With live iCloud sync confirmed (not `Explore
+  Sample` or unconfirmed sync) and active Mac CloudKit saves running, confirm
+  scheduler submission of `com.zerodelta.gradus.ios.refresh` (earliest start 30
+  minutes out, preserving earlier pending work). A submission alone proves
+  nothing about delivery.
+- [ ] **Observe delivery.** With no debugger attached and no intervening foreground
+  open, compare actual Mac CloudKit save times against one natural silent push
+  (20-second budget) and two natural scheduled `com.zerodelta.gradus.ios.refresh`
+  deliveries (25-second budget), with one scheduled delivery recovering a Mac
+  publication missed by push. Do not open Gradus between wakes merely to gather
+  proof. If iOS grants no scheduled opportunity within 48 hours, record the
+  scheduled-refresh lane as inconclusive rather than guaranteed or failed.
+- [ ] **Check the saved data.** Compare GradusDiagnostics fetch attempts and
+  on-disk cache timestamps with the private 35-UTC-day `sync-wake-history.json` summary
+  (typed source, stage, and result counts and times, recent failure, and any
+  24-hour or longer local-commit gap) and `push-diagnostics.json` (last 32 push
+  events). Confirm scheduled reads skip only when
+  the local successful receipt is under three minutes old while pushes still
+  check, provider changes report only after a durable save, and neither file
+  contains payloads, identifiers, tokens, account info, or raw errors.
+- [ ] **Verify reopening.** On the next foreground open and pull-to-refresh
+  (30-second zone-read window), confirm the dashboard header shows publication
+  age from the latest Mac save rather than the last local check, confirm main
+  app cards and `GradusWidget` match, and confirm no duplicate warning or reset
+  alerts appear.
+
+**Rollback.** For an undistributed change, revert the commit before preparing a
+candidate. For a deployed build, ship a successor that stops scheduling new
+requests, cancels only the owned `com.zerodelta.gradus.ios.refresh` identifier,
+keeps an inert registered handler during transition, and retains the existing
+local cache, CloudKit change tokens and diagnostics.

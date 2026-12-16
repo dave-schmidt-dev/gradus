@@ -318,7 +318,9 @@ targets:
         # and the bundle id `com.zerodelta.gradus.ios` is untouched.
         CFBundleName: Gradus
         CFBundleDisplayName: Gradus
-        UIBackgroundModes: [remote-notification]
+        UIBackgroundModes: [fetch, remote-notification]
+        BGTaskSchedulerPermittedIdentifiers:
+          - com.zerodelta.gradus.ios.refresh
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UISupportedInterfaceOrientations~ipad:
           [
@@ -598,6 +600,8 @@ schemes:
         - GradusiOSTests
         - GradusiOSUITests
         - GradusWidgetTests
+      environmentVariables:
+        GRADUS_XCODEGEN_TESTING: "1"
 
   GradusWidget:
     build:

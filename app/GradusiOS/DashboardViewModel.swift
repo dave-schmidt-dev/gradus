@@ -213,6 +213,8 @@ public final class DashboardViewModel: ObservableObject {
     let notificationAuthorizationSource: NotificationAuthorizationSource?
     let liveLifecycleGate: LiveLifecycleGate?
     let widgetSnapshotPublisher: WidgetSnapshotPublisher?
+    let syncWakeRecording: any SyncWakeRecording
+    let sharedDeltaRead = SharedDeltaRead()
     let userDefaults: UserDefaults
     let syncFetchTimeoutSeconds: TimeInterval
     let resetDeviceID: String
@@ -305,6 +307,7 @@ public final class DashboardViewModel: ObservableObject {
         notificationAuthorizationSource: NotificationAuthorizationSource? = nil,
         liveLifecycleGate: LiveLifecycleGate?,
         widgetSnapshotPublisher: WidgetSnapshotPublisher? = nil,
+        syncWakeRecording: any SyncWakeRecording = NoopSyncWakeRecording(),
         initialAccountStatus: CKAccountStatus = .couldNotDetermine,
         userDefaults: UserDefaults = .standard,
         syncFetchTimeoutSeconds: TimeInterval = SyncDeadline.foregroundFetchSeconds
@@ -319,6 +322,7 @@ public final class DashboardViewModel: ObservableObject {
         self.notificationAuthorizationSource = notificationAuthorizationSource
         self.liveLifecycleGate = liveLifecycleGate
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
+        self.syncWakeRecording = syncWakeRecording
         self.userDefaults = userDefaults
         self.syncFetchTimeoutSeconds = syncFetchTimeoutSeconds
         resetDeviceID = DevicePresenceInstallationStore(defaults: userDefaults).installationID()

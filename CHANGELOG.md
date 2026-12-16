@@ -88,6 +88,7 @@ Planned as 1.11.0.
 
 ### Fixed
 
+- On iPhone and iPad with iCloud sync enabled, Gradus now retries a failed push registration on the next active open and requests opportunistic iOS background refresh alongside silent pushes. iOS controls background delivery and may delay or skip background wakes, so no refresh interval is guaranteed.
 - On iPhone and iPad, opening the dashboard gives a slow iCloud read up to 30 seconds to finish. Stalled reads time out so you can pull down to retry. The header shows how old the Mac data is, and cached cards remain visible when a refresh fails.
 - Background sync reports new data only after saving a change. Saved cards no longer hide the iCloud confirmation for an upgrade from a version with sync turned off.
 - Antigravity probing falls back read-only to `agy`'s private OAuth token file when the Keychain item is absent or expired, and a missing token now shows "run `agy` to sign in".

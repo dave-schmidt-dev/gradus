@@ -8,9 +8,7 @@ struct AppDelegateTests {
     @Test
     func clearsBadgeWhenApplicationBecomesActive() {
         var clearCount = 0
-        let delegate = AppDelegate {
-            clearCount += 1
-        }
+        let delegate = AppDelegate { clearCount += 1 }
 
         delegate.applicationDidBecomeActive(UIApplication.shared)
 
@@ -300,5 +298,102 @@ struct AppDelegateTests {
         )))
         #expect(AppDelegate.foregroundPresentationOptions.contains(.banner))
         #expect(AppDelegate.foregroundPresentationOptions.contains(.list))
+    }
+}
+
+extension AppDelegateTests {
+    private final class RegistrationCounters {
+        var registrations = 0
+        var authorizationRequests = 0
+        var clears = 0
+    }
+
+    private func registrationDelegate(
+        _ counters: RegistrationCounters,
+        liveMode: @escaping () -> Bool = { true },
+        now: @escaping () -> Date = { Date() },
+        launchBackground: Bool = false
+    ) -> AppDelegate {
+        AppDelegate(
+            clearBadge: { counters.clears += 1 },
+            requestNotificationAuthorization: { _, _ in counters.authorizationRequests += 1 },
+            liveModeEnabled: liveMode,
+            registerForRemoteNotifications: { _ in counters.registrations += 1 },
+            now: now, launchingInBackground: { _ in launchBackground }
+        )
+    }
+
+    @Test func sceneReentryAfterFailureRetriesRegistrationWithoutPrompt() {
+        let counters = RegistrationCounters()
+        let delegate = registrationDelegate(counters)
+        let history = TestSyncWakeRecorder()
+        delegate.syncWakeRecording = history
+        #expect(delegate.application(UIApplication.shared, didFinishLaunchingWithOptions: nil))
+        delegate.application(
+            UIApplication.shared, didFailToRegisterForRemoteNotificationsWithError: TestRegistrationError()
+        )
+        delegate.beginLiveLifecycle()
+        #expect(counters.registrations == 2)
+        #expect(counters.authorizationRequests == 0)
+        delegate.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data())
+        #expect(history.events.filter { $0.stage == .registration }.map(\.source) == [.launch, .scene])
+    }
+
+    @Test func pendingRegistrationIsNotDuplicatedByLaterEntries() {
+        let counters = RegistrationCounters()
+        let pendingSince = Date(timeIntervalSince1970: 1_785_000_600)
+        var current = pendingSince
+        let delegate = registrationDelegate(counters, now: { current })
+        delegate.beginLiveLifecycle()
+        current.addTimeInterval(86400)
+        delegate.beginLiveLifecycle()
+        #expect(delegate.remoteRegistrationPendingSince == pendingSince)
+        delegate.liveSceneDidBecomeActive()
+        #expect(counters.registrations == 1)
+    }
+
+    @Test func delayedRegistrationCallbacksDoNotDuplicateOrBlockReentry() {
+        let counters = RegistrationCounters()
+        let delegate = registrationDelegate(counters)
+        delegate.beginLiveLifecycle()
+        delegate.application(
+            UIApplication.shared, didFailToRegisterForRemoteNotificationsWithError: TestRegistrationError()
+        )
+        delegate.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data())
+        delegate.beginLiveLifecycle()
+        delegate.liveSceneDidBecomeActive()
+        #expect(counters.registrations == 1)
+        delegate.application(
+            UIApplication.shared, didFailToRegisterForRemoteNotificationsWithError: TestRegistrationError()
+        )
+        delegate.liveSceneDidBecomeActive()
+        #expect(counters.registrations == 2)
+    }
+
+    @Test func suppressionAndMissingLiveConsentNeverRegisterOrPrompt() {
+        let counters = RegistrationCounters()
+        let suppressed = registrationDelegate(counters)
+        suppressed.liveActivitySuppressed = true
+        suppressed.beginLiveLifecycle()
+        suppressed.liveSceneDidBecomeActive()
+        let consentless = registrationDelegate(counters, liveMode: { false })
+        _ = consentless.application(UIApplication.shared, didFinishLaunchingWithOptions: nil)
+        consentless.liveSceneDidBecomeActive()
+        consentless.applicationWillEnterForeground(UIApplication.shared)
+        #expect(counters.registrations == 0)
+        #expect(counters.authorizationRequests == 0)
+    }
+
+    @Test func backgroundLaunchDefersSingleBadgeClearToSceneActivation() {
+        let counters = RegistrationCounters()
+        let delegate = registrationDelegate(counters, liveMode: { false }, launchBackground: true)
+        #expect(delegate.application(UIApplication.shared, didFinishLaunchingWithOptions: nil))
+        #expect(counters.clears == 0)
+        delegate.liveSceneDidBecomeActive()
+        delegate.liveSceneDidBecomeActive()
+        #expect(counters.clears == 1)
+        delegate.liveSceneDidEnterBackground()
+        delegate.liveSceneDidBecomeActive()
+        #expect(counters.clears == 2)
     }
 }

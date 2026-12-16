@@ -247,12 +247,20 @@ private final class SubmittedZoneOperation: @unchecked Sendable {
     let owner = Task { await model.handleRemoteNotification() }
     await delta.waitForFirstRead()
     let waiter = Task { await model.handleRemoteNotification() }
-    await Task.yield()
+    let admissionLimit = Date().addingTimeInterval(2)
+    while model.sharedDeltaRead.activeWaiterCount < 2, Date() < admissionLimit { await Task.yield() }
+    #expect(model.sharedDeltaRead.activeWaiterCount == 2)
     waiter.cancel()
+    // The caller must detach before the shared transport returns. Only the
+    // remaining caller can report a change after the new token is saved.
+    let detached = try? await SyncDeadline.withTimeout(seconds: 1) { await waiter.value }
+    #expect(detached == .unchanged)
+    #expect(model.sharedDeltaRead.activeWaiterCount == 1)
+    #expect(cache.loadChangeToken() == previousToken)
     await delta.releaseFirstRead()
 
     #expect(await owner.value == .changed)
-    #expect(await waiter.value == .changed)
+    #expect(await waiter.value == .unchanged)
     #expect(await delta.callCount == 1)
     #expect(model.providers.map(\.providerName) == ["cached", "new"])
     #expect(cache.loadCachedStatuses().map(\.providerName).sorted() == ["cached", "new"])
