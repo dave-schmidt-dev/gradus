@@ -19,6 +19,10 @@ history from the overnight release train. New releases use
 
 Planned as 1.11.0.
 
+### Changed
+
+- The Mac menu-bar app now sends usage-warning notifications, once per warning episode and remembered across relaunch and reboot, with a "Usage warnings" toggle in Settings. They no longer depend on the TUI being open, and the TUI is now display-only, so opening it no longer re-sends alerts for providers already running low.
+
 ### Removed
 
 - Cursor is no longer a supported provider. The Cursor probe, its `ac`/`ap` windows, its card and login hint, and its Keychain item (`cursor-access-token`) are gone from the monitor, the Mac menu, and the iPhone/iPad app. The credential bridge still deletes a leftover `cursor_token.json`. Earlier entries below remain as history.

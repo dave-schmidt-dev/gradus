@@ -135,6 +135,8 @@ struct MacSettingsView: View {
 
             warningThresholdSection
 
+            usageWarningsSection
+
             Section("Reset Alerts") {
                 Text("Reset alerts are separate from low-usage warnings and apply on this Mac only.")
                     .font(.callout)

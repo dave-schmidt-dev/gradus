@@ -61,7 +61,6 @@ from .snapshot import (
     percent_is_valid,
     project_legacy_claude_entry,
     read_prior_snapshot,
-    warning_membership,
     write_snapshot,
 )
 from .ui import (
@@ -1544,46 +1543,6 @@ def _merge_with_previous(
     return merged
 
 
-def _notify_warning(provider_name: str, window_ids: tuple[str, ...]) -> bool:
-    """Send a macOS notification naming every warning window.
-
-    Returns:
-        True only when ``osascript`` accepts the notification.
-    """
-    try:
-        result = subprocess.run(
-            [
-                "osascript",
-                "-e",
-                f'display notification "Warning window(s): {", ".join(window_ids)}" '
-                f'with title "Gradus" subtitle "{provider_name}"',
-            ],
-            capture_output=True,
-            timeout=5,
-            check=False,
-        )
-        return result.returncode == 0
-    except (OSError, subprocess.SubprocessError):
-        return False
-
-
-def _check_warnings(
-    snapshots: list[ProviderSnapshot],
-    notified_providers: set[str],
-    now: datetime,
-) -> None:
-    """Notify once per provider while any normalized window warns."""
-    membership = warning_membership(snapshots, now)
-    for snap in snapshots:
-        window_ids = membership[snap.name]
-        if window_ids:
-            if snap.name not in notified_providers:
-                if _notify_warning(snap.name, window_ids):
-                    notified_providers.add(snap.name)
-        else:
-            notified_providers.discard(snap.name)
-
-
 @contextmanager
 def _cbreak_mode():
     """Put stdin in cbreak mode for single-keypress reading. No-op if not a TTY."""
@@ -1806,7 +1765,6 @@ def main() -> int:
             snapshots, updated_at = canonical
         console = Console(theme=THEME)
         sort_option = _load_tui_sort_option()
-        _check_warnings(snapshots, set(), updated_at)
         console.print(
             build_dashboard(
                 snapshots,
@@ -1822,13 +1780,9 @@ def main() -> int:
     # empty for the defensive cleanup below; only --refresh-snapshot initializes
     # authenticated providers.
     cleanup: list[object] = []
-    notified_providers: set[str] = set()
-    # `_check_warnings` shells out to `osascript` per newly warning provider,
-    # each a blocking call with a 5s timeout. On the render thread that is a
-    # stall the user sees as a frozen frame. One worker, not more: serialized
-    # submissions keep `notified_providers` single-threaded, so the "only mark
-    # notified once osascript accepted it" retry rule still holds.
-    notify_executor = ThreadPoolExecutor(max_workers=1)
+    # Display only: usage-warning notifications belong to the always-running
+    # Gradus menu-bar app, which alerts once per warning episode whether or
+    # not this TUI is open.
     history_executor = ThreadPoolExecutor(max_workers=1)
     history_active = False
     history_records: list[dict[str, object]] = []
@@ -1918,9 +1872,6 @@ def main() -> int:
                         if watched is not None and new_signature != snapshot_signature:
                             current, updated_at = watched
                             snapshot_signature = new_signature
-                            notify_executor.submit(
-                                _check_warnings, current, notified_providers, datetime.now()
-                            )
                         if (
                             history_active
                             and history_future is None
@@ -2088,9 +2039,6 @@ def main() -> int:
                             if watched is not None:
                                 current, updated_at = watched
                                 snapshot_signature = _snapshot_signature()
-                                notify_executor.submit(
-                                    _check_warnings, current, notified_providers, datetime.now()
-                                )
                     finally:
                         refresh_executor.shutdown(wait=False, cancel_futures=True)
 
@@ -2100,10 +2048,6 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
-        # Not cancel_futures: a queued warning is the user's notification, and
-        # dropping it silently is worse than the brief wait an in-flight
-        # osascript costs on the way out.
-        notify_executor.shutdown(wait=False)
         history_executor.shutdown(wait=False, cancel_futures=True)
         for provider in cleanup:
             provider.close()

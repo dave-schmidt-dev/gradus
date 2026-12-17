@@ -28,7 +28,6 @@ from gradus.__main__ import (
     _acquire_refresh_snapshot_lock,
     _build_fix_actions,
     _canonical_snapshots,
-    _check_warnings,
     _claude_probe_is_due,
     _emit_debug_details,
     _health_sample_reason,
@@ -40,7 +39,6 @@ from gradus.__main__ import (
     _LegacyClaudeOwnership,
     _load_config,
     _merge_with_previous,
-    _notify_warning,
     _provider_next_probe_at,
     _refresh_snapshot_once,
     _release_refresh_snapshot_lock,
@@ -62,6 +60,7 @@ from gradus.snapshot import (
     ANTIGRAVITY_AUTH_RETRY_MESSAGE,
     SnapshotWrite,
     build_snapshot_v2_payload,
+    warning_membership,
 )
 from gradus.ui import THEME, build_dashboard, render_json
 
@@ -261,32 +260,15 @@ class CanonicalSyntheticHydrationTests(unittest.TestCase):
             self.assertFalse(any(key.startswith("third_party_") for key in data_keys))
 
 
-class WarningNotificationTests(unittest.TestCase):
-    def test_notification_text_lists_normalized_warning_windows(self) -> None:
-        with patch("gradus.__main__.subprocess.run") as run:
-            run.return_value.returncode = 0
-            self.assertTrue(_notify_warning("Codex", ("five_hour", "weekly")))
+class TuiNotificationTests(unittest.TestCase):
+    def test_tui_sends_no_usage_warning_notifications(self) -> None:
+        """Regression: warning alerts belong to the menu-bar app, so opening the
+        TUI must not burst notifications for providers already in warning."""
+        import gradus.__main__ as tui
 
-        command = run.call_args.args[0]
-        self.assertEqual(command[:2], ["osascript", "-e"])
-        self.assertIn("Warning window(s): five_hour, weekly", command[2])
-        self.assertIn('title "Gradus"', command[2])
-        self.assertIn('subtitle "Codex"', command[2])
-
-    def test_failed_notification_is_retried(self) -> None:
-        notified: set[str] = set()
-        depleted = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="api",
-            data={"five_hour_percent_left": 0, "weekly_percent_left": 0},
-        )
-        with patch("gradus.__main__._notify_warning", side_effect=(False, True)) as notify:
-            _check_warnings([depleted], notified, NOW)
-            _check_warnings([depleted], notified, NOW)
-
-        self.assertEqual(notify.call_count, 2)
-        self.assertEqual(notified, {"Codex"})
+        self.assertFalse(hasattr(tui, "_check_warnings"))
+        self.assertFalse(hasattr(tui, "_notify_warning"))
+        self.assertNotIn("display notification", Path(tui.__file__).read_text(encoding="utf-8"))
 
 
 class LoadConfigTests(unittest.TestCase):
@@ -343,60 +325,14 @@ class ProviderInitializationTests(unittest.TestCase):
 class CodexWarningTests(unittest.TestCase):
     """Codex warns from its normalized weekly window when depleted."""
 
-    def test_zero_weekly_notifies_when_five_hour_absent(self) -> None:
-        # five_hour is None (window removed); weekly is the only remaining signal.
+    def test_zero_weekly_warns_when_five_hour_absent(self) -> None:
         codex = ProviderSnapshot(
             name="Codex",
             ok=True,
             source="api",
             data={"five_hour_percent_left": None, "weekly_percent_left": 0},
         )
-        notified: set[str] = set()
-        with patch("gradus.__main__._notify_warning", return_value=True) as notify:
-            _check_warnings([codex], notified, NOW)
-
-        notify.assert_called_once_with("Codex", ("weekly",))
-        self.assertEqual(notified, {"Codex"})
-
-
-class AntigravityWarningTests(unittest.TestCase):
-    """Antigravity C+G pools participate in warning notifications only."""
-
-    def _antigravity(self, cg5: float, cg1w: float) -> ProviderSnapshot:
-        return ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 86,
-                "weekly_percent_left": 96,
-                "third_party_five_hour_percent_left": cg5,
-                "third_party_five_hour_reset": "Resets 9:22 AM",
-                "third_party_weekly_percent_left": cg1w,
-                "third_party_weekly_reset": "Resets Mar 21 at 8:22 AM",
-            },
-        )
-
-    def test_depleted_cg_windows_notify_with_deterministic_ids(self) -> None:
-        notified: set[str] = set()
-        with patch("gradus.__main__._notify_warning", return_value=True) as notify:
-            _check_warnings([self._antigravity(0, 0)], notified, NOW)
-
-        notify.assert_called_once_with("Antigravity", ("cg5", "cg1w"))
-        self.assertEqual(notified, {"Antigravity"})
-
-    def test_cg_recovery_clears_latch_and_later_regression_warns_again(self) -> None:
-        notified: set[str] = set()
-        with patch("gradus.__main__._notify_warning", return_value=True) as notify:
-            _check_warnings([self._antigravity(0, 0)], notified, NOW)
-            _check_warnings([self._antigravity(0, 0)], notified, NOW)
-            _check_warnings([self._antigravity(100, 100)], notified, NOW)
-            self.assertEqual(notified, set())
-            _check_warnings([self._antigravity(0, 0)], notified, NOW)
-
-        self.assertEqual(notify.call_count, 2)
-        self.assertEqual(notify.call_args_list[0].args, ("Antigravity", ("cg5", "cg1w")))
-        self.assertEqual(notify.call_args_list[1].args, ("Antigravity", ("cg5", "cg1w")))
+        self.assertEqual(warning_membership([codex], NOW), {"Codex": ("weekly",)})
 
 
 class MainOnceTests(unittest.TestCase):
@@ -498,8 +434,6 @@ class MainJsonTests(unittest.TestCase):
             patch("gradus.__main__.initialize_providers") as init,
             patch("gradus.__main__.collect_snapshots") as collect,
             patch("gradus.__main__._read_canonical_snapshots", return_value=(snapshots, NOW)),
-            patch("gradus.__main__._check_warnings") as mock_check,
-            patch("gradus.__main__._notify_warning") as mock_notify,
             patch("gradus.__main__.subprocess.Popen") as mock_popen,
             patch("gradus.__main__.subprocess.run") as mock_run,
             patch("gradus.providers.subprocess.Popen") as mock_p_popen,
@@ -512,8 +446,6 @@ class MainJsonTests(unittest.TestCase):
         # Read-only mode engaged (before providers are constructed).
         set_headless_spy.assert_called_once_with(True)
         # No warning notifications on the machine surface.
-        mock_check.assert_not_called()
-        mock_notify.assert_not_called()
         # No subprocess of any kind, in either module.
         mock_popen.assert_not_called()
         mock_run.assert_not_called()
@@ -1185,8 +1117,6 @@ class WriteSnapshotTests(unittest.TestCase):
             ),
             patch("gradus.__main__.set_headless", set_headless_spy),
             patch("gradus.__main__.collect_snapshots", return_value=snapshots),
-            patch("gradus.__main__._check_warnings") as mock_check,
-            patch("gradus.__main__._notify_warning") as mock_notify,
             patch("gradus.__main__.read_prior_snapshot", side_effect=fake_read),
             patch("gradus.__main__.append_history_record", return_value=True),
             patch("gradus.__main__.write_snapshot", side_effect=fake_write) as mock_write,
@@ -1202,8 +1132,6 @@ class WriteSnapshotTests(unittest.TestCase):
             payloads=[item[0] for item in captured],
             write_args=[item[1] for item in captured],
             set_headless=set_headless_spy,
-            check=mock_check,
-            notify=mock_notify,
             write=mock_write,
             popen=mock_popen,
             run=mock_run,
@@ -2176,7 +2104,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                 patch("gradus.__main__.read_prior_snapshot", side_effect=fake_read),
                 patch("gradus.__main__.append_history_record", return_value=True),
                 patch("gradus.__main__.write_snapshot", side_effect=fake_write),
-                patch("gradus.__main__._check_warnings") as check,
                 patch("gradus.__main__._build_fix_actions") as fixes,
                 patch("gradus.__main__._launch_fix") as launch_fix,
                 patch("gradus.__main__.sys.stderr", stderr),
@@ -2218,7 +2145,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             self.assertNotIn("cookie", status.lower())
             self.assertNotIn("raw", status.lower())
             self.assertNotIn("token", status.lower())
-            check.assert_not_called()
             fixes.assert_not_called()
             launch_fix.assert_not_called()
             self.assertEqual(state_dir.stat().st_mode & 0o777, 0o700)
@@ -3316,7 +3242,6 @@ class EmitDebugDetailsTests(unittest.TestCase):
                 "gradus.__main__._write_snapshot_versions",
                 return_value=(write_ok, write_ok, write_ok),
             ),
-            patch("gradus.__main__._check_warnings"),
             patch("sys.stdout", out),
             patch("sys.stderr", err),
         ):

@@ -156,7 +156,10 @@ final class PublishPipeline {
 
     /// Local display state + required-iCloud status -- the menu content view's
     /// single source of truth.
-    let viewModel = PublisherViewModel(legacyMigrator: LegacyRuntimeMigratorFactory.make())
+    let viewModel = PublisherViewModel(
+        legacyMigrator: LegacyRuntimeMigratorFactory.make(),
+        warningNotificationScheduler: LocalWarningNotificationScheduler()
+    )
 
     /// The one canonical installed-mode snapshot, shared with the refresh
     /// agent (`AgentPaths.installed`), the frozen runtime, and `--json`
@@ -278,7 +281,10 @@ final class PublishPipeline {
         )
         observationPipeline = pipeline
         pipeline.start()
-        Task { await viewModel.refreshResetNotificationAuthorization() }
+        Task {
+            await viewModel.prepareWarningAlerts()
+            await viewModel.refreshResetNotificationAuthorization()
+        }
     }
 
     func refreshPresence() async {

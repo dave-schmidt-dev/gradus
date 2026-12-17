@@ -113,6 +113,8 @@ public final class PublisherViewModel: ObservableObject {
     /// Refill alerts cover the weekly window only unless this is on; a 5-hour
     /// window refills several times a day and is rarely worth an alert.
     @Published public private(set) var resetShortWindowRefillAlertsEnabled: Bool
+    /// Usage-warning alerts (default on), owned by `warningMonitor`.
+    @Published public private(set) var warningAlertsEnabled: Bool
     @Published public private(set) var resetNotificationAuthorization: ResetNotificationAuthorization = .notDetermined
     @Published public private(set) var bankedCreditCount: Int?
     @Published public private(set) var lastObservedBankedCreditCount: Int?
@@ -197,6 +199,7 @@ public final class PublisherViewModel: ObservableObject {
     private let defaults: UserDefaults
     private let backgroundAgent: BackgroundAgentManager
     private let resetNotificationScheduler: ResetNotificationScheduling
+    private let warningMonitor: WarningAlertMonitor
     private let bankedAccessAuthorizer: BankedBackgroundAccessAuthorizing
     private var resetAuthorizationRequestInFlight = false
 
@@ -218,7 +221,8 @@ public final class PublisherViewModel: ObservableObject {
         legacyWrapperURL: URL? = nil,
         legacyBridgeURL: URL? = nil,
         resetNotificationScheduler: ResetNotificationScheduling? = nil,
-        bankedAccessAuthorizer: BankedBackgroundAccessAuthorizing? = nil
+        bankedAccessAuthorizer: BankedBackgroundAccessAuthorizing? = nil,
+        warningNotificationScheduler: WarningNotificationScheduling? = nil
     ) {
         let backgroundAgent = backgroundAgent ?? BackgroundAgentManager()
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -226,6 +230,13 @@ public final class PublisherViewModel: ObservableObject {
         self.backgroundAgent = backgroundAgent
         self.resetNotificationScheduler = resetNotificationScheduler ?? LocalResetNotificationScheduler()
         self.bankedAccessAuthorizer = bankedAccessAuthorizer ?? BundledBankedBackgroundAccessAuthorizer()
+        // Only the running app passes a live scheduler; tests and fixtures
+        // default to one that cannot post.
+        warningMonitor = WarningAlertMonitor(
+            defaults: defaults,
+            scheduler: warningNotificationScheduler ?? NoopWarningNotificationScheduler()
+        )
+        warningAlertsEnabled = warningMonitor.isEnabled
         self.legacyMigrator = legacyMigrator
         self.legacyWrapperURL = legacyWrapperURL ?? LegacyRuntimePaths.legacyWrapper(homeDirectory: home)
         self.legacyBridgeURL = legacyBridgeURL ?? LegacyRuntimePaths.standaloneBridge()
@@ -270,8 +281,25 @@ public final class PublisherViewModel: ObservableObject {
     /// This explicit read can run at local watcher startup or when Settings
     /// opens. It never presents the system permission sheet.
     public func refreshResetNotificationAuthorization() async {
-        guard resetGrantAlertsEnabled || resetRefillAlertsEnabled, !resetAuthorizationRequestInFlight else { return }
+        guard resetGrantAlertsEnabled || resetRefillAlertsEnabled || warningAlertsEnabled,
+              !resetAuthorizationRequestInFlight else { return }
         resetNotificationAuthorization = await resetNotificationScheduler.authorization()
+    }
+
+    /// Tracking continues while off, so turning it back on never bursts.
+    public func setWarningAlertsEnabled(_ enabled: Bool) async {
+        warningAlertsEnabled = enabled
+        warningMonitor.isEnabled = enabled
+        if enabled {
+            await requestResetNotificationAuthorizationIfNeeded()
+        }
+    }
+
+    /// Launch-time prompt: warnings default on, so permission must be asked
+    /// for without waiting for the user to open Settings.
+    public func prepareWarningAlerts() async {
+        guard warningAlertsEnabled else { return }
+        await requestResetNotificationAuthorizationIfNeeded()
     }
 
     public func setResetGrantAlertsEnabled(_ enabled: Bool) async {
@@ -383,6 +411,7 @@ public final class PublisherViewModel: ObservableObject {
     public func apply(_ payload: SnapshotPayload) {
         providers = payload.providers
         updatedAt = payload.updatedAt
+        warningMonitor.evaluate(payload, thresholdPercent: localWarningThresholdPercent)
         refreshBackgroundAgentState()
     }
 
