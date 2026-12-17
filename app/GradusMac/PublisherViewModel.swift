@@ -200,6 +200,9 @@ public final class PublisherViewModel: ObservableObject {
     private let backgroundAgent: BackgroundAgentManager
     private let resetNotificationScheduler: ResetNotificationScheduling
     private let warningMonitor: WarningAlertMonitor
+    /// False for every model built without a live scheduler (tests, fixtures,
+    /// previews), so they never write warning state into a shared defaults domain.
+    private let warningMonitorIsLive: Bool
     private let bankedAccessAuthorizer: BankedBackgroundAccessAuthorizing
     private var resetAuthorizationRequestInFlight = false
 
@@ -236,6 +239,7 @@ public final class PublisherViewModel: ObservableObject {
             defaults: defaults,
             scheduler: warningNotificationScheduler ?? NoopWarningNotificationScheduler()
         )
+        warningMonitorIsLive = warningNotificationScheduler != nil
         warningAlertsEnabled = warningMonitor.isEnabled
         self.legacyMigrator = legacyMigrator
         self.legacyWrapperURL = legacyWrapperURL ?? LegacyRuntimePaths.legacyWrapper(homeDirectory: home)
@@ -411,7 +415,9 @@ public final class PublisherViewModel: ObservableObject {
     public func apply(_ payload: SnapshotPayload) {
         providers = payload.providers
         updatedAt = payload.updatedAt
-        warningMonitor.evaluate(payload, thresholdPercent: localWarningThresholdPercent)
+        if warningMonitorIsLive {
+            warningMonitor.evaluate(payload, thresholdPercent: localWarningThresholdPercent)
+        }
         refreshBackgroundAgentState()
     }
 

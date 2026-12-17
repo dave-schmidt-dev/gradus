@@ -2,6 +2,7 @@ import CloudKit
 import GradusKit
 import Security
 import SwiftUI
+import UserNotifications
 
 @main
 struct GradusMacApp: App {
@@ -108,8 +109,12 @@ struct GradusMacApp: App {
 /// DEBUG-only UI-test window behavior; production stays fail-closed whenever
 /// the pipeline is disabled.
 @MainActor
-final class GradusApplicationDelegate: NSObject, NSApplicationDelegate {
+final class GradusApplicationDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     func applicationDidFinishLaunching(_: Notification) {
+        // Without a delegate macOS drops a banner posted while Gradus is
+        // frontmost (Settings or the menu open), and the episode is already
+        // recorded as alerted, so it would never show.
+        UNUserNotificationCenter.current().delegate = self
         #if DEBUG
             if GradusMacApp.uiTestMenuFixtureEnabled {
                 MenuUITestFixtureWindow.show()
@@ -117,6 +122,13 @@ final class GradusApplicationDelegate: NSObject, NSApplicationDelegate {
         #endif
         guard !GradusMacApp.pipelineDisabled else { return }
         NSApplication.shared.registerForRemoteNotifications()
+    }
+
+    nonisolated func userNotificationCenter(
+        _: UNUserNotificationCenter,
+        willPresent _: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound]
     }
 
     func application(_: NSApplication, didReceiveRemoteNotification _: [String: Any]) {

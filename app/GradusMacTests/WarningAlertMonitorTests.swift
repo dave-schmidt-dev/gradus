@@ -76,6 +76,43 @@ struct WarningAlertMonitorTests {
         #expect(scheduler.names == ["Codex", "Codex"])
     }
 
+    /// Regression: the alert must use the badge's rule, which unions the local
+    /// threshold. Six points behind pace counts as "low" at a threshold of 5.
+    @Test func localThresholdMatchesMenuBadge() throws {
+        let scheduler = FakeWarningScheduler()
+        let monitor = try makeMonitor(defaults("threshold"), scheduler)
+        let mild = ProviderEntry(
+            name: "Codex", ok: true, error: nil,
+            windows: [ProviderWindow(
+                id: "weekly", percentLeft: 50, resetISO: nil, windowHours: 168, paceDelta: -0.06
+            )],
+            data: [:], observedAt: nil
+        )
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 5)
+        monitor.evaluate(warningPayload(mild), thresholdPercent: 10)
+        #expect(scheduler.posted.isEmpty)
+        #expect(!mild.rankingNeedsAttention(localThreshold: 10))
+        monitor.evaluate(warningPayload(mild), thresholdPercent: 5)
+        #expect(mild.rankingNeedsAttention(localThreshold: 5))
+        #expect(scheduler.names == ["Codex"])
+    }
+
+    /// Regression: a model without a live scheduler (tests, fixtures) must not
+    /// write warning state into its defaults domain.
+    @Test func modelWithoutLiveSchedulerWritesNoWarningState() throws {
+        let suiteDefaults = try defaults("not-live")
+        let model = PublisherViewModel(
+            defaults: suiteDefaults,
+            backgroundAgent: BackgroundAgentManager(
+                service: WarningTestAgentService(),
+                statusFileURL: FileManager.default.temporaryDirectory
+                    .appendingPathComponent("gradus-warning-test-absent-\(UUID().uuidString)")
+            )
+        )
+        model.apply(warningPayload(warningEntry("Codex", warning: true)))
+        #expect(suiteDefaults.object(forKey: WarningAlertMonitor.warningProvidersKey) == nil)
+    }
+
     @Test func relaunchWithPersistedStateDoesNotRealertContinuingEpisode() throws {
         let suiteDefaults = try defaults("relaunch")
         let first = FakeWarningScheduler()

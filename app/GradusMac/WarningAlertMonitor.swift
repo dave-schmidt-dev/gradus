@@ -3,8 +3,8 @@ import GradusKit
 
 /// Posts one local notification when a provider enters a warning episode.
 ///
-/// "Warning" is exactly the menu's predicate (`ProviderTriage.needsAttention`),
-/// so a notification can never disagree with the "N low" badge. The set of
+/// "Warning" is exactly the menu's predicate (`rankingNeedsAttention`, with the
+/// local threshold), so a notification can never disagree with the "N low" badge. The set of
 /// providers currently in warning is persisted in the injected defaults. That
 /// is what makes an episode alert once across app relaunches and reboots: a
 /// fresh monitor reads the same set and sees no new edge.
@@ -49,7 +49,7 @@ final class WarningAlertMonitor {
         var current = stored ?? []
         var newlyWarning: [ProviderEntry] = []
         for provider in payload.providers {
-            if ProviderTriage.needsAttention(provider) {
+            if provider.rankingNeedsAttention(localThreshold: thresholdPercent) {
                 if current.insert(provider.name).inserted {
                     newlyWarning.append(provider)
                 }

@@ -108,6 +108,8 @@ private func resetDefaults(_ test: String) -> (String, UserDefaults)? {
     scheduler.shouldSuspendRequest = true
     let (suite, defaults) = try #require(resetDefaults(#function))
     defer { removeScratchDefaultsSuite(suite, using: defaults) }
+    // Usage warnings default on and read authorization too; isolate reset opt-in.
+    defaults.set(false, forKey: WarningAlertMonitor.enabledKey)
     let model = makeResetModel(
         scheduler: scheduler, authorizer: FakeBankedAuthorizer(), defaults: defaults
     )
