@@ -213,7 +213,7 @@ host macOS, and simulator runtime. The gate checks the Xcode version in
 `app/.xcode-version` and the iOS runtime set by `SIM_OS_VERSION` in
 `app/test-gate.sh`.
 The exact host pin is tracked in
-`app/.macos-version` (currently `27.2.1`); `app/test-gate.sh` compares it to
+`app/.macos-version` (currently `27.3`); `app/test-gate.sh` compares it to
 `sw_vers -productVersion` before Xcode project generation or native tests.
 Refresh baselines only from an exact local result bundle after reviewing every
 rendered image. For a deliberate OS upgrade, verify the intended Xcode and iOS

@@ -21,6 +21,7 @@ Planned as 1.11.0.
 
 ### Changed
 
+- Qualified the local validation pins on macOS 27.3.
 - The Mac menu-bar app now sends usage-warning notifications, once per warning episode and remembered across relaunch and reboot, with a "Usage warnings" toggle in Settings. They no longer depend on the TUI being open, and the TUI is now display-only, so opening it no longer re-sends alerts for providers already running low.
 
 ### Removed
