@@ -212,7 +212,7 @@ class InstalledSnapshotParityTests(unittest.TestCase):
     def test_installed_pipeline_names_no_checkout_venv_wrapper_or_legacy_job(self) -> None:
         """The installed pipeline is bundle-relative; nothing points at a checkout."""
         forbidden = (
-            "/Documents/Projects/gradus",
+            "/Developer/Projects/gradus",
             ".venv",
             "gradus_snapshot.sh",
             "local.gradus-snapshot",

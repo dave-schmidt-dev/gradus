@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SHARED_GATE_LIB = Path(
-    "/Users/dave/Documents/Projects/apple_developer/release_tools/templates/simctl_gate_lib.sh"
+    "/Users/dave/Developer/Projects/apple_developer/release_tools/templates/simctl_gate_lib.sh"
 )
 SWEEP = ROOT / "scripts" / "sweep-gradus-gate-simulators.sh"
 SIMULATOR_ID = "11111111-2222-3333-4444-555555555555"

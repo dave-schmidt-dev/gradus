@@ -233,7 +233,7 @@ trap 'terminate_capture_on_signal 143' TERM
 # Source after the EXIT trap so the shared library composes simulator cleanup
 # with removal of this script's temporary capture directory.
 # shellcheck source=/dev/null
-source "/Users/dave/Documents/Projects/apple_developer/release_tools/templates/simctl_gate_lib.sh"
+source "/Users/dave/Developer/Projects/apple_developer/release_tools/templates/simctl_gate_lib.sh"
 
 reap_interrupted_capture_clones() {
   local before="$1"

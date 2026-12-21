@@ -2735,17 +2735,17 @@ class TestCredentialAwareRefresh(unittest.TestCase):
         self.assertIn("gradus --verify-refresh-health --duration 360", readme)
 
         rendered = wrapper.replace(
-            "__GRADUS_REPO_ROOT__", "/Users/dave/Documents/Projects/gradus"
+            "__GRADUS_REPO_ROOT__", "/Users/dave/Developer/Projects/gradus"
         ).replace(
-            "__GRADUS_PYTHON_PATH__", "/Users/dave/Documents/Projects/gradus/.venv/bin/python3"
+            "__GRADUS_PYTHON_PATH__", "/Users/dave/Developer/Projects/gradus/.venv/bin/python3"
         )
         self.assertIn(
-            'REPO_ROOT="${GRADUS_REPO_ROOT:-/Users/dave/Documents/Projects/gradus}"',
+            'REPO_ROOT="${GRADUS_REPO_ROOT:-/Users/dave/Developer/Projects/gradus}"',
             rendered,
         )
         self.assertIn(
             'GRADUS_PYTHON="${GRADUS_PYTHON:-'
-            '/Users/dave/Documents/Projects/gradus/.venv/bin/python3}"',
+            '/Users/dave/Developer/Projects/gradus/.venv/bin/python3}"',
             rendered,
         )
         self.assertIn('"${GRADUS_PYTHON}" -m gradus --refresh-snapshot', rendered)
