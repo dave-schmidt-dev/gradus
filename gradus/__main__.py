@@ -44,6 +44,7 @@ from .history_view import (
     load_history_series,
 )
 from .json_freshness import mark_unfresh
+from .now_view import build_dashboard
 from .paths import INSTALLED_MODE, RUNTIME_PATHS
 from .providers import (
     ProviderSnapshot,
@@ -74,7 +75,6 @@ from .snapshot import (
 from .tui_keys import read_keys
 from .ui import (
     THEME,
-    build_dashboard,
     build_loading_screen,
     render_json,
 )
@@ -1885,9 +1885,9 @@ def main() -> int:
                     while not load_future.done():
                         live.update(
                             build_loading_screen(
-                                "Waiting for canonical usage snapshot…",
-                                datetime.now(),
+                                "Reading the latest usage…",
                                 time.monotonic() - started,
+                                width=console.width,
                             )
                         )
                         live.refresh()

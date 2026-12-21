@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.text import Text
 
 from gradus import ui as ui_module
+from gradus.now_view import build_dashboard
 from gradus.providers import ProviderSnapshot
 from gradus.snapshot import (
     ANTIGRAVITY_AUTH_RETRY_MESSAGE,
@@ -25,30 +26,21 @@ from gradus.snapshot import (
 from gradus.ui import (
     _FILL_GLYPH,
     THEME,
-    DynamicMicroDepletedPair,
-    DynamicMicroDepletedSingle,
-    PaceLabel,
     PercentageBar,
-    _build_compact_lines,
+    _billing_cycle_pace_label,
     _codex_credits_text,
-    _compact_pace,
-    _compact_window_parts,
     _dollar_credit_text,
     _expected_remaining,
-    _extract_depleted_reset_str,
     _format_pace_delta,
     _format_percent_value,
     _format_reset_display,
+    _pace_label,
     _percent_str,
     _provider_credit_entry,
     _provider_is_empty,
-    _ResponsiveDashboardBody,
     _style_for_signal,
     _zen_credit_text,
-    build_dashboard,
     build_loading_screen,
-    build_micro_depleted_panel,
-    build_provider_panel,
     merge_mistral_snapshots,
     render_json,
 )
@@ -59,13 +51,19 @@ def _capture(renderable, *, width: int = 80) -> str:
     console = Console(
         file=StringIO(),
         theme=THEME,
-        force_terminal=True,
+        force_terminal=False,
         width=width,
         no_color=True,
         _environ={"TERM": "xterm-256color"},
     )
     console.print(renderable)
     return console.file.getvalue()
+
+
+def _provider_view(snap: ProviderSnapshot, now: datetime, *, auth_fix_key: str | None = None):
+    """Render one provider through the aligned Now list at the capture width."""
+    fix_actions = {auth_fix_key: (snap.name, "cli", "fix")} if auth_fix_key else None
+    return build_dashboard([snap], now, 30, fix_actions=fix_actions)
 
 
 def _marker_cells(percent: float, expected_remaining: float | None, *, width: int) -> list[int]:
@@ -192,7 +190,7 @@ class PaceRampRenderingTests(unittest.TestCase):
             color_system="256",
             _environ={"TERM": "xterm-256color"},
         )
-        for segment in console.render(build_provider_panel(snap, self.now)):
+        for segment in console.render(_provider_view(snap, self.now)):
             if needle in segment.text and segment.style is not None:
                 return segment.style.color
         self.fail(f"no styled segment containing {needle!r} was rendered")
@@ -319,10 +317,10 @@ class SignalLevelTruthTableTests(unittest.TestCase):
                 self.assertIn(style, THEME.styles)
 
 
-class PaceLabelTruthTableTests(unittest.TestCase):
+class PaceTruthTableTests(unittest.TestCase):
     """Assert `_format_pace_delta` against the shared cross-language truth table.
 
-    The Swift half (``PaceLabelTests.swift``) reads the same file, so a
+    The Swift pace-label test suite reads the same file, so a
     wording edit applied to only one surface fails on both. The fixture
     lives inside the SwiftPM test target because SwiftPM resources cannot
     reference files outside the target directory; see its header comment.
@@ -536,7 +534,7 @@ class UsageRowMarkerTests(unittest.TestCase):
                 "five_hour_reset": "Resets in 2h 30m",
             },
         )
-        output = _capture_colored(build_provider_panel(snap, self.now), width=80)
+        output = _capture_colored(_provider_view(snap, self.now), width=80)
         self.assertEqual(_markers(output), 1)
 
     def test_missing_session_pace_renders_no_marker(self) -> None:
@@ -546,7 +544,7 @@ class UsageRowMarkerTests(unittest.TestCase):
             source="api",
             data={"five_hour_percent_left": 60.0},
         )
-        output = _capture_colored(build_provider_panel(snap, self.now), width=80)
+        output = _capture_colored(_provider_view(snap, self.now), width=80)
         self.assertEqual(_markers(output), 0)
 
     def test_malformed_session_reset_renders_no_marker(self) -> None:
@@ -559,61 +557,8 @@ class UsageRowMarkerTests(unittest.TestCase):
                 "five_hour_reset": "Resets in 999999999999999999999999999999999999d",
             },
         )
-        output = _capture_colored(build_provider_panel(snap, self.now), width=80)
+        output = _capture_colored(_provider_view(snap, self.now), width=80)
         self.assertEqual(_markers(output), 0)
-
-
-class PaceLabelTests(unittest.TestCase):
-    def test_wide_console_renders_full_text(self) -> None:
-        output = _capture(PaceLabel("5% ahead"), width=120)
-        self.assertIn("5% ahead", output)
-        self.assertNotIn("↑", output)
-
-    def test_narrow_console_renders_up_arrow_for_ahead(self) -> None:
-        output = _capture(PaceLabel("5% ahead"), width=60)
-        self.assertIn("↑5%", output)
-        self.assertNotIn("ahead", output)
-
-    def test_narrow_console_renders_down_arrow_for_behind(self) -> None:
-        output = _capture(PaceLabel("3% behind"), width=60)
-        self.assertIn("↓3%", output)
-        self.assertNotIn("behind", output)
-
-    def test_narrow_console_collapses_on_pace_to_equals(self) -> None:
-        output = _capture(PaceLabel("on pace"), width=60)
-        self.assertIn("=", output)
-
-    def test_narrow_console_collapses_na_to_em_dash(self) -> None:
-        output = _capture(PaceLabel("n/a"), width=60)
-        self.assertIn("—", output)
-        self.assertNotIn("n/a", output)
-
-    def test_wide_console_at_boundary_minus_one_still_compacts(self) -> None:
-        # _NARROW_CONSOLE_WIDTH = 93 → width 92 must compact, width 93 must not.
-        narrow = _capture(PaceLabel("5% ahead"), width=92)
-        self.assertIn("↑5%", narrow)
-        self.assertNotIn("ahead", narrow)
-        wide = _capture(PaceLabel("5% ahead"), width=93)
-        self.assertIn("5% ahead", wide)
-        self.assertNotIn("↑", wide)
-
-    def test_unknown_pace_text_passes_through_compact(self) -> None:
-        # _compact_pace falls back to the original string for unrecognized input.
-        self.assertEqual(_compact_pace("totally bogus"), "totally bogus")
-        self.assertEqual(_compact_pace(""), "")
-        # And PaceLabel renders that unchanged even when narrow.
-        output = _capture(PaceLabel("totally bogus"), width=60)
-        self.assertIn("totally bogus", output)
-
-    def test_style_colors_ahead_green_and_behind_red(self) -> None:
-        # Regression: _pace_style used to match the pre-consolidation "under
-        # +"/"over -" wording. _format_pace_delta now emits "N% ahead"/"N%
-        # behind", so a substring check on "under"/"over" never matches and
-        # every real pace silently fell back to text.muted.
-        self.assertEqual(PaceLabel("5% ahead").style, "text.green")
-        self.assertEqual(PaceLabel("3% behind").style, "text.red")
-        self.assertEqual(PaceLabel("on pace").style, "text.yellow")
-        self.assertEqual(PaceLabel("n/a").style, "text.muted")
 
 
 class PercentStrTests(unittest.TestCase):
@@ -763,7 +708,7 @@ class ProviderPanelTests(unittest.TestCase):
 
     def test_codex_panel_contains_labels_and_values(self) -> None:
         snap = ProviderSnapshot(name="Codex", ok=True, source="cli", data=self.codex_data)
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Codex", output)
         self.assertIn("5h", output)
         self.assertIn("1w", output)
@@ -772,7 +717,7 @@ class ProviderPanelTests(unittest.TestCase):
 
     def test_copilot_panel_shows_monthly_metrics(self) -> None:
         snap = ProviderSnapshot(name="Copilot", ok=True, source="cli", data=self.copilot_data)
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Copilot", output)
         self.assertIn("mo", output)
         # Truncated, not rounded -- the raw value is 97.x.
@@ -786,7 +731,7 @@ class ProviderPanelTests(unittest.TestCase):
             "zen_credit": 12.345,
         }
         snap = ProviderSnapshot(name="OpenCode Go", ok=True, source="api", data=data)
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=50)
         self.assertIn("Zen credit", output)
         self.assertIn("$12.345", output)
 
@@ -796,19 +741,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="api",
             data={key: value for key, value in data.items() if key != "zen_credit"},
         )
-        self.assertNotIn(
-            "Zen credit", _capture(build_provider_panel(without_credit, self.now), width=50)
-        )
-
-    def test_opencode_compact_line_shows_three_decimal_zen_credit(self) -> None:
-        snap = ProviderSnapshot(
-            name="OpenCode Go",
-            ok=True,
-            source="api",
-            data={"weekly_percent_left": 90, "zen_credit": 12.345},
-        )
-        parts = [text for text, _style in _compact_window_parts(snap, self.now)]
-        self.assertIn("Zen credit:$12.345", parts)
+        self.assertNotIn("Zen credit", _capture(_provider_view(without_credit, self.now), width=50))
 
     def test_codex_panel_shows_integer_credits_only_when_present(self) -> None:
         data = {
@@ -817,7 +750,7 @@ class ProviderPanelTests(unittest.TestCase):
             "credits": 2500,
         }
         snap = ProviderSnapshot(name="Codex", ok=True, source="cli", data=data)
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=50)
         self.assertIn("Credits", output)
         self.assertIn("2,500", output)
 
@@ -827,7 +760,7 @@ class ProviderPanelTests(unittest.TestCase):
             "credits": 125,
         }
         snap_single = ProviderSnapshot(name="Codex", ok=True, source="cli", data=data_single)
-        output_single = _capture(build_provider_panel(snap_single, self.now), width=50)
+        output_single = _capture(_provider_view(snap_single, self.now), width=50)
         self.assertIn("Credits", output_single)
         self.assertIn("125", output_single)
 
@@ -837,9 +770,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={key: value for key, value in data.items() if key != "credits"},
         )
-        self.assertNotIn(
-            "Credits", _capture(build_provider_panel(without_credits, self.now), width=50)
-        )
+        self.assertNotIn("Credits", _capture(_provider_view(without_credits, self.now), width=50))
 
         invalid_credits = ProviderSnapshot(
             name="Codex",
@@ -847,28 +778,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={"weekly_percent_left": 90, "credits": -10},
         )
-        self.assertNotIn(
-            "Credits", _capture(build_provider_panel(invalid_credits, self.now), width=50)
-        )
-
-    def test_codex_compact_line_shows_integer_credits(self) -> None:
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={"weekly_percent_left": 90, "credits": 2500},
-        )
-        parts = [text for text, _style in _compact_window_parts(snap, self.now)]
-        self.assertIn("Credits:2,500", parts)
-
-        snap_small = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={"weekly_percent_left": 90, "credits": 125},
-        )
-        parts_small = [text for text, _style in _compact_window_parts(snap_small, self.now)]
-        self.assertIn("Credits:125", parts_small)
+        self.assertNotIn("Credits", _capture(_provider_view(invalid_credits, self.now), width=50))
 
     def test_claude_panel_shows_two_decimal_credit_balance_only_when_present(self) -> None:
         data = {
@@ -877,7 +787,7 @@ class ProviderPanelTests(unittest.TestCase):
             "credit_balance": 87.75,
         }
         snap = ProviderSnapshot(name="Claude", ok=True, source="cli", data=data)
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=50)
         self.assertIn("Credit", output)
         self.assertIn("$87.75", output)
 
@@ -887,9 +797,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={key: value for key, value in data.items() if key != "credit_balance"},
         )
-        self.assertNotIn(
-            "Credit", _capture(build_provider_panel(without_balance, self.now), width=50)
-        )
+        self.assertNotIn("Credit", _capture(_provider_view(without_balance, self.now), width=50))
 
         negative_balance = ProviderSnapshot(
             name="Claude",
@@ -897,19 +805,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={"weekly_percent_left": 90, "credit_balance": -5.0},
         )
-        self.assertNotIn(
-            "Credit", _capture(build_provider_panel(negative_balance, self.now), width=50)
-        )
-
-    def test_claude_compact_line_shows_two_decimal_credit_balance(self) -> None:
-        snap = ProviderSnapshot(
-            name="Claude",
-            ok=True,
-            source="cli",
-            data={"weekly_percent_left": 90, "credit_balance": 87.75},
-        )
-        parts = [text for text, _style in _compact_window_parts(snap, self.now)]
-        self.assertIn("Credit:$87.75", parts)
+        self.assertNotIn("Credit", _capture(_provider_view(negative_balance, self.now), width=50))
 
     def test_provider_mismatch_and_unrelated_omit_credits(self) -> None:
         # Codex with zen_credit or credit_balance
@@ -919,13 +815,10 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={"weekly_percent_left": 90, "zen_credit": 12.345, "credit_balance": 50.0},
         )
-        output = _capture(build_provider_panel(codex_mismatch, self.now), width=50)
+        output = _capture(_provider_view(codex_mismatch, self.now), width=50)
         self.assertNotIn("Zen credit", output)
         self.assertNotIn("Credit", output)
         self.assertNotIn("Credits", output)
-        self.assertEqual(
-            _compact_window_parts(codex_mismatch, self.now), [("1w:90% —", "text.muted")]
-        )
 
         # Claude with credits or zen_credit
         claude_mismatch = ProviderSnapshot(
@@ -934,7 +827,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={"weekly_percent_left": 90, "credits": 500, "zen_credit": 12.345},
         )
-        output_claude = _capture(build_provider_panel(claude_mismatch, self.now), width=50)
+        output_claude = _capture(_provider_view(claude_mismatch, self.now), width=50)
         self.assertNotIn("Credits", output_claude)
         self.assertNotIn("Zen credit", output_claude)
         self.assertNotIn("Credit", output_claude)
@@ -946,7 +839,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={"usage_percent": 20, "credit_balance": 10.0, "credits": 100},
         )
-        output_vibe = _capture(build_provider_panel(vibe_mismatch, self.now), width=50)
+        output_vibe = _capture(_provider_view(vibe_mismatch, self.now), width=50)
         self.assertNotIn("Credit", output_vibe)
         self.assertNotIn("Credits", output_vibe)
 
@@ -962,7 +855,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 17 at 9 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("5.5%", output)
         self.assertIn("91%", output)
 
@@ -985,8 +878,8 @@ class ProviderPanelTests(unittest.TestCase):
         )
         for width in (44, 40, 30):
             with self.subTest(width=width):
-                output = _capture(build_provider_panel(snap, self.now), width=width)
-                self.assertIn("0%", output)
+                output = _capture(_provider_view(snap, self.now), width=width)
+                self.assertIn("0.0%", output)
                 self.assertIn("87%", output)
                 self.assertIn("100%", output)
 
@@ -1004,15 +897,15 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_five_hour_reset": "Resets 9:22 AM",
             },
         )
-        wide = _capture(build_provider_panel(snap, self.now), width=44)
-        zero_bar = _capture(build_provider_panel(snap, self.now), width=40)
+        wide = _capture(_provider_view(snap, self.now), width=100)
+        narrow = _capture(_provider_view(snap, self.now), width=78)
 
         self.assertIn("▓", wide)
-        self.assertNotIn("▓", zero_bar)
-        self.assertNotIn("░", zero_bar)
-        self.assertIn("0%", zero_bar)
-        self.assertIn("87%", zero_bar)
-        self.assertIn("100%", zero_bar)
+        self.assertNotIn("▓", narrow)
+        self.assertNotIn("░", narrow)
+        self.assertIn("0.0%", narrow)
+        self.assertIn("87%", narrow)
+        self.assertIn("100%", narrow)
 
     def test_normal_row_bars_share_card_level_start_and_end_columns(self) -> None:
         snap = ProviderSnapshot(
@@ -1026,7 +919,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 21 at 8:22 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=100)
         usage_lines = [line for line in output.splitlines() if "5h" in line or "1w" in line]
         self.assertEqual(len(usage_lines), 2)
 
@@ -1047,13 +940,11 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 17 at 9 PM",
             },
         )
-
-        # Width 40 is where normal cards have already given their bar no
-        # budget. Depleted rows instead reserve that space for "until <reset>".
-        output = _capture(build_provider_panel(snap, self.now), width=40)
-
-        self.assertIn("5h   0%   until 09:22", output)
-        self.assertIn("1w   0%   until Mar 17 21:00", output)
+        output = _capture(_provider_view(snap, self.now), width=60)
+        self.assertIn("0.0%", output)
+        self.assertIn("09:22", output)
+        self.assertIn("Mar 17 21:00", output)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_generic_card_preserves_key_value_layout_without_usage_bar(self) -> None:
@@ -1063,7 +954,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="script",
             data={"account": "team", "remaining": "unknown"},
         )
-        output = _capture(build_provider_panel(snap, self.now), width=40)
+        output = _capture(_provider_view(snap, self.now), width=40)
 
         self.assertIn("status", output)
         self.assertIn("source", output)
@@ -1074,7 +965,7 @@ class ProviderPanelTests(unittest.TestCase):
 
     def test_error_card_remains_a_message_without_usage_bar(self) -> None:
         snap = ProviderSnapshot(name="Claude", ok=False, source="cli", error="connection timeout")
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
 
         self.assertIn("error:", output)
         self.assertIn("connection timeout", output)
@@ -1082,7 +973,7 @@ class ProviderPanelTests(unittest.TestCase):
 
     def test_auth_card_remains_a_message_without_usage_bar(self) -> None:
         snap = ProviderSnapshot(name="Claude", ok=False, source="cli", error="login required")
-        output = _capture(build_provider_panel(snap, self.now, auth_fix_key="2"), width=44)
+        output = _capture(_provider_view(snap, self.now, auth_fix_key="2"), width=44)
 
         self.assertIn("auth error", output)
         self.assertIn("[2]", output)
@@ -1097,7 +988,7 @@ class ProviderPanelTests(unittest.TestCase):
                     if include_key:
                         data["session_percent_left"] = None
                     snap = ProviderSnapshot(name="Claude", ok=True, source="cli", data=data)
-                    output = _capture(build_provider_panel(snap, self.now), width=44)
+                    output = _capture(_provider_view(snap, self.now), width=44)
                     self.assertIn("Claude", output)
                     self.assertIn("1w", output)
                     self.assertNotRegex(output, r"\b5h\b")
@@ -1112,7 +1003,7 @@ class ProviderPanelTests(unittest.TestCase):
                     source="cli",
                     data={"session_percent_left": percent, "weekly_percent_left": 91},
                 )
-                output = _capture(build_provider_panel(snap, self.now), width=44)
+                output = _capture(_provider_view(snap, self.now), width=44)
                 self.assertRegex(output, r"\b5h\b")
                 self.assertIn("1w", output)
 
@@ -1129,9 +1020,9 @@ class ProviderPanelTests(unittest.TestCase):
                         "fable_reset": "Resets 9 PM",
                     },
                 )
-                output = _capture(build_provider_panel(snap, self.now), width=44)
+                output = _capture(_provider_view(snap, self.now), width=44)
                 self.assertIn("1w", output)
-                self.assertRegex(output, rf"│ Fab +{percent}(\.0)?%")
+                self.assertRegex(output, rf"\bFab\s+{re.escape(_percent_str(percent))}%")
 
     def test_exhausted_fable_does_not_deplete_or_delay_claude(self) -> None:
         snap = ProviderSnapshot(
@@ -1153,9 +1044,13 @@ class ProviderPanelTests(unittest.TestCase):
             data={**snap.data, "weekly_percent_left": 0},
         )
         self.assertTrue(ui_module._provider_is_empty(depleted, self.now))
-        self.assertEqual(
-            ui_module._extract_depleted_reset_str(depleted, self.now), "2026-04-21T00:00:00Z"
+        weekly_row = next(
+            line
+            for line in _capture(build_dashboard([depleted], self.now, 30), width=100).splitlines()
+            if " 1w " in line
         )
+        self.assertIn("2026-04-21", weekly_row)
+        self.assertIn("empty", weekly_row)
 
     def test_claude_panel_hides_absent_fable_row(self) -> None:
         snap = ProviderSnapshot(
@@ -1164,7 +1059,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="cli",
             data={"weekly_percent_left": 42, "fable_percent_left": None},
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("1w", output)
         self.assertNotIn("Fab", output)
 
@@ -1178,7 +1073,7 @@ class ProviderPanelTests(unittest.TestCase):
             "weekly_reset": "Resets Mar 17 at 9 PM",
         }
         snap = ProviderSnapshot(name="Codex", ok=True, source="cli", data=data)
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Codex", output)
         self.assertIn("1w", output)
         self.assertIn("91%", output)
@@ -1198,7 +1093,7 @@ class ProviderPanelTests(unittest.TestCase):
             "weekly_reset": "Resets Mar 17 at 9 PM",
         }
         snap = ProviderSnapshot(name="Codex", ok=True, source="cli", data=data)
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Codex", output)
         self.assertTrue(
             any(re.search(r"\b5h\b", line) for line in output.splitlines()),
@@ -1230,7 +1125,7 @@ class ProviderPanelTests(unittest.TestCase):
 
     def test_claude_panel_contains_labels(self) -> None:
         snap = ProviderSnapshot(name="Claude", ok=True, source="cli", data=self.claude_data)
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Claude", output)
         self.assertIn("5h", output)
         self.assertIn("1w", output)
@@ -1242,7 +1137,7 @@ class ProviderPanelTests(unittest.TestCase):
         snap = ProviderSnapshot(
             name="Antigravity", ok=True, source="cli", data=self.antigravity_data
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Antigravity", output)
         self.assertNotIn("Gemini", output)
         self.assertIn("5h", output)
@@ -1263,14 +1158,14 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_weekly_reset": "Resets Mar 21 at 8:22 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=80)
+        output = _capture(_provider_view(snap, self.now), width=80)
         self.assertIn("cg5", output)
         self.assertIn("cg1w", output)
         self.assertIn("55%", output)
         self.assertIn("72%", output)
         self.assertIn("09:22", output)
         self.assertIn("Mar 21 08:22", output)
-        self.assertTrue(any(token in output for token in ("↑", "↓", "=")))
+        self.assertTrue(any(token in output for token in ("ahead", "behind", "on pace", "n/a")))
 
     def test_antigravity_shows_cg_windows_at_exactly_hundred(self) -> None:
         # A fully unused C+G pool (100% remaining) is still real, trackable
@@ -1288,7 +1183,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_weekly_reset": "Resets Mar 21 at 8:22 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("cg5", output)
         self.assertIn("cg1w", output)
         self.assertEqual(output.count("100%"), 2)
@@ -1308,7 +1203,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_five_hour_reset": "Resets 9:22 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         cg5_lines = [line for line in output.splitlines() if "cg5" in line and "cg1w" not in line]
         self.assertTrue(cg5_lines, "expected a cg5 row in the output")
         self.assertIn("99%", cg5_lines[0])
@@ -1324,7 +1219,7 @@ class ProviderPanelTests(unittest.TestCase):
                 if invalid_value is not None:
                     data["third_party_five_hour_percent_left"] = invalid_value
                 snap = ProviderSnapshot(name="Antigravity", ok=True, source="cli", data=data)
-                output = _capture(build_provider_panel(snap, self.now), width=44)
+                output = _capture(_provider_view(snap, self.now), width=44)
                 self.assertNotIn("cg5", output)
                 self.assertIn("cg1w", output)
                 self.assertIn("64%", output)
@@ -1343,12 +1238,12 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_five_hour_reset": "Resets 9:22 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=100)
         self.assertIn("cg5", output)
         self.assertIn("42%", output)
         cg_line = next(line for line in output.splitlines() if "cg5" in line)
         self.assertTrue(any(glyph in cg_line for glyph in _FILL_GLYPHS))
-        self.assertNotIn("until", output)
+        self.assertNotIn("empty", output.split("cg5")[0])
 
     def test_antigravity_cg_rows_remain_readable_at_44_columns(self) -> None:
         snap = ProviderSnapshot(
@@ -1361,7 +1256,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_weekly_percent_left": 72,
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("cg5", output)
         self.assertIn("cg1w", output)
         self.assertTrue(all(len(line) <= 44 for line in output.splitlines()))
@@ -1377,8 +1272,8 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_five_hour_reset": "Resets 9:22 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
-        self.assertIn("[!]", output)
+        output = _capture(_provider_view(snap, self.now), width=44)
+        self.assertIn("Antigravity !", output)
         self.assertIn("5h", output)
         self.assertIn("1w", output)
         self.assertIn("86%", output)
@@ -1386,7 +1281,7 @@ class ProviderPanelTests(unittest.TestCase):
 
     def test_error_panel_shows_error_message(self) -> None:
         snap = ProviderSnapshot(name="Claude", ok=False, source="cli", error="connection timeout")
-        output = _capture(build_provider_panel(snap, self.now), width=44)
+        output = _capture(_provider_view(snap, self.now), width=44)
         self.assertIn("Claude", output)
         self.assertIn("error", output)
         self.assertIn("connection timeout", output)
@@ -1402,9 +1297,9 @@ class ProviderPanelTests(unittest.TestCase):
                 "payg_enabled": False,
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=44)
-        self.assertIn("Vibe", output)
-        self.assertIn("mo", output)
+        output = _capture(_provider_view(snap, self.now), width=44)
+        self.assertIn("Mistral", output)
+        self.assertIn("API", output)
         # 1.17% used leaves 98.83, which truncates to 98 rather than rounding to 99.
         self.assertIn("98%", output)
 
@@ -1420,9 +1315,9 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 17 at 9 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
+        output = _capture(_provider_view(snap, self.now), width=70)
         # both rows show "until"; no bars anywhere — 5h is still blocked by 1w
-        self.assertIn("until", output)
+        self.assertIn("empty", output)
         self.assertIn("1w", output)
         self.assertIn("5h", output)
         self.assertNotIn("▓", output)
@@ -1440,9 +1335,9 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 17 at 9 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
+        output = _capture(_provider_view(snap, self.now), width=70)
         # both rows show "until"; 1w's 88% is irrelevant — blocked by 5h
-        self.assertIn("until", output)
+        self.assertIn("empty", output)
         self.assertIn("5h", output)
         self.assertIn("1w", output)
         self.assertNotIn("▓", output)
@@ -1462,8 +1357,8 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 17 at 9 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=70)
+        self.assertIn("empty", output)
         self.assertIn("1w", output)
         self.assertFalse(
             any(re.search(r"\b5h\b", line) for line in output.splitlines()),
@@ -1484,8 +1379,8 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 15 at 06:45",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertNotIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=100)
+        self.assertNotIn("empty", output)
         self.assertIn("▓", output)
 
     def test_empty_view_antigravity_both_zero(self) -> None:
@@ -1500,8 +1395,8 @@ class ProviderPanelTests(unittest.TestCase):
                 "weekly_reset": "Resets Mar 15 at 06:45",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=100)
+        self.assertIn("empty", output)
         self.assertIn("5h", output)
         self.assertIn("1w", output)
         self.assertNotIn("▓", output)
@@ -1522,10 +1417,10 @@ class ProviderPanelTests(unittest.TestCase):
                 "third_party_weekly_reset": "Resets Mar 15 at 06:45",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=50)
         self.assertIn("cg5", output)
         self.assertIn("cg1w", output)
-        self.assertIn("until", output)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_empty_view_antigravity_five_hour_pair_both_zero(self) -> None:
@@ -1549,8 +1444,8 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertTrue(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=50)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_empty_view_antigravity_weekly_pair_both_zero(self) -> None:
@@ -1572,8 +1467,8 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertTrue(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=50)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_empty_view_antigravity_cross_window_both_pools_blocked(self) -> None:
@@ -1599,8 +1494,8 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertTrue(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=50)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_empty_view_antigravity_cross_window_both_pools_blocked_reverse(self) -> None:
@@ -1622,8 +1517,8 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertTrue(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=50)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_empty_view_antigravity_only_one_pool_blocked_stays_normal(self) -> None:
@@ -1646,8 +1541,8 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertFalse(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertNotIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=100)
+        self.assertNotIn("empty", output)
         self.assertIn("▓", output)
 
     def test_empty_view_antigravity_only_third_party_pool_blocked_stays_normal(self) -> None:
@@ -1670,19 +1565,11 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertFalse(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
-        self.assertNotIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=100)
+        self.assertNotIn("empty", output)
         self.assertIn("▓", output)
 
     def test_empty_view_antigravity_blocking_reset_is_scoped_per_pool(self) -> None:
-        # Regression: the depleted view used to compute one global "blocking
-        # reset" (the first depleted window across all four) and stamp it on
-        # every non-depleted row. With native 5h=0% and third-party cg1w=0%
-        # blocking the provider via different windows, that leaked the native
-        # pool's reset onto the third-party pool's capacity-remaining row
-        # (cg5) -- a resume time that has nothing to do with when cg5 is
-        # actually usable again. Each pool's non-depleted row must show its
-        # OWN pool's blocking reset, never the other pool's.
         snap = ProviderSnapshot(
             name="Antigravity",
             ok=True,
@@ -1699,18 +1586,16 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         self.assertTrue(_provider_is_empty(snap, self.now))
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=70)
         row_labels = ("5h", "1w", "cg5", "cg1w")
         lines = {
-            tokens[1]: line
+            label: line
             for line in output.splitlines()
-            if len(tokens := line.split()) >= 2 and tokens[1] in row_labels
+            for label in row_labels
+            if re.search(rf"\b{label}\b", line)
         }
-        # native 1w (non-depleted, 50%) is blocked by native 5h -> until 10:00
         self.assertIn("10:00", lines["1w"])
         self.assertNotIn("12:00", lines["1w"])
-        # cg5 (non-depleted, 60%) is blocked by cg1w -> until 12:00, never
-        # the native pool's 10:00
         self.assertIn("12:00", lines["cg5"])
         self.assertNotIn("10:00", lines["cg5"])
 
@@ -1726,8 +1611,8 @@ class ProviderPanelTests(unittest.TestCase):
                 "secondary_reset": "Resets Mar 17 at 9 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=70)
+        self.assertIn("empty", output)
         self.assertIn("1w", output)
         self.assertIn("5h", output)
         self.assertNotIn("▓", output)
@@ -1745,8 +1630,8 @@ class ProviderPanelTests(unittest.TestCase):
                 "secondary_reset": "Resets Mar 17 at 9 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=70)
+        self.assertIn("empty", output)
         self.assertIn("5h", output)
         self.assertIn("1w", output)
         self.assertNotIn("▓", output)
@@ -1762,10 +1647,10 @@ class ProviderPanelTests(unittest.TestCase):
                 "premium_reset": "Resets Apr 01 at 12:00 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("[!]", output)
+        output = _capture(_provider_view(snap, self.now), width=70)
+        self.assertIn(" !", output)
         self.assertIn("mo", output)
-        self.assertIn("until", output)
+        self.assertIn("empty", output)
         self.assertNotIn("░", output)
         self.assertNotIn("▓", output)
 
@@ -1779,10 +1664,10 @@ class ProviderPanelTests(unittest.TestCase):
                 "premium_reset": "Resets Apr 01 at 12:00 AM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("[!]", output)
+        output = _capture(_provider_view(snap, self.now), width=70)
+        self.assertIn(" !", output)
         self.assertIn("mo", output)
-        self.assertIn("until", output)
+        self.assertIn("empty", output)
         self.assertNotIn("░", output)
         self.assertNotIn("▓", output)
 
@@ -1796,8 +1681,10 @@ class ProviderPanelTests(unittest.TestCase):
                 "reset_at": "Resets Apr 30 at 8:00 PM",
             },
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
-        self.assertIn("until", output)
+        output = _capture(_provider_view(snap, self.now), width=70)
+        self.assertIn("Mistral", output)
+        self.assertIn("API", output)
+        self.assertIn("empty", output)
         self.assertNotIn("▓", output)
 
     def test_cached_shows_offline_in_title(self) -> None:
@@ -1808,7 +1695,7 @@ class ProviderPanelTests(unittest.TestCase):
             data=self.codex_data,
             cached_since=datetime(2026, 3, 14, 8, 19, 0),
         )
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=50)
         self.assertIn("offline", output)
         self.assertIn("3m", output)
 
@@ -1821,7 +1708,7 @@ class ProviderPanelTests(unittest.TestCase):
             error="HTTP 429",
             cached_since=datetime(2026, 3, 14, 8, 8, 0),
         )
-        output = _capture(build_provider_panel(snap, self.now), width=70)
+        output = _capture(_provider_view(snap, self.now), width=70)
         self.assertIn("rate limited; cached 14m", output)
         self.assertIn("98%", output)
         self.assertNotIn("auth error", output)
@@ -1843,7 +1730,7 @@ class ProviderPanelTests(unittest.TestCase):
             error=ANTIGRAVITY_AUTH_RETRY_MESSAGE,
             cached_since=datetime(2026, 3, 14, 8, 8, 0),
         )
-        output = _capture(build_provider_panel(snap, self.now, auth_fix_key="1"), width=70)
+        output = _capture(_provider_view(snap, self.now, auth_fix_key="1"), width=70)
         self.assertIn("retrying; cached 14m", output)
         self.assertIn("62%", output)
         self.assertNotIn("offline", output)
@@ -1857,7 +1744,7 @@ class ProviderPanelTests(unittest.TestCase):
             source="api",
             error="stale — offline for 7m",
         )
-        output = _capture(build_provider_panel(snap, self.now), width=50)
+        output = _capture(_provider_view(snap, self.now), width=50)
         self.assertIn("stale", output)
         self.assertIn("7m", output)
         # Stale panels should NOT show "error:" prefix
@@ -1894,150 +1781,16 @@ class DashboardTests(unittest.TestCase):
         dashboard = build_dashboard([self.codex_snap], self.now, 30)
         output = _capture(dashboard, width=80)
         self.assertIn("Gradus", output)
-        self.assertIn("↻ 30s", output)
-        self.assertIn("[q]", output)
+        self.assertIn("updated 08:22 · refresh in 30s", output)
+        self.assertIn("q quit", output)
+        self.assertIn("s sort: Name A-Z", output)
 
     def test_dashboard_updating_badge(self) -> None:
         dashboard = build_dashboard(
             [self.codex_snap], self.now, 0, updating=True, update_elapsed=1.4
         )
         output = _capture(dashboard, width=80)
-        self.assertIn("↻ 1.4s", output)
-
-    def test_two_column_grid_at_wide_width(self) -> None:
-        dashboard = build_dashboard([self.codex_snap, self.claude_snap], self.now, 30)
-        output = _capture(dashboard, width=92)
-        # Both provider names should appear on the same line in a 2-column grid
-        self.assertIn("Codex", output)
-        self.assertIn("Claude", output)
-        lines = output.splitlines()
-        self.assertTrue(
-            any("Codex" in line and "Claude" in line for line in lines),
-            "Expected Codex and Claude on the same line in 2-column grid",
-        )
-        first_panel_line = next(line for line in lines if line.startswith("╭"))
-        self.assertEqual(len(first_panel_line), 92)
-
-    def test_packed_cards_place_next_provider_below_shorter_stack(self) -> None:
-        short_codex = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={"weekly_percent_left": 91, "weekly_reset": "Resets Mar 17 at 9 PM"},
-        )
-        antigravity = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 75,
-                "five_hour_reset": "Resets 1:16 PM",
-                "weekly_percent_left": 60,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-
-        output = _capture(
-            build_dashboard([short_codex, self.claude_snap, antigravity], self.now, 30),
-            width=92,
-        )
-        lines = output.splitlines()
-        codex_title = next(index for index, line in enumerate(lines) if "Codex" in line)
-        antigravity_title = next(index for index, line in enumerate(lines) if "Antigravity" in line)
-
-        # Codex is one row shorter than Claude, so Antigravity starts directly
-        # below Codex while Claude is still finishing in the opposite stack.
-        self.assertEqual(antigravity_title, codex_title + 3)
-        self.assertTrue(lines[antigravity_title - 1].startswith("╰"))
-        self.assertTrue(lines[antigravity_title].startswith("╭"))
-
-    def test_five_provider_packing_keeps_every_card_and_no_vertical_gutter(self) -> None:
-        antigravity = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 75,
-                "five_hour_reset": "Resets 1:16 PM",
-                "weekly_percent_left": 60,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-                "third_party_five_hour_percent_left": 50,
-                "third_party_five_hour_reset": "Resets 1:16 PM",
-            },
-        )
-        vibe = ProviderSnapshot(
-            name="Vibe",
-            ok=True,
-            source="api",
-            data={"usage_percent": 10, "reset_at": "Resets Mar 30 at 9 PM"},
-        )
-
-        output = _capture(
-            build_dashboard([self.codex_snap, self.claude_snap, antigravity, vibe], self.now, 30),
-            width=92,
-        )
-        lines = output.splitlines()
-        for name in ("Codex", "Claude", "Antigravity", "Mistral"):
-            self.assertEqual(output.count(name), 1)
-
-        first_panel_line = next(index for index, line in enumerate(lines) if line.startswith("╭"))
-        last_panel_line = max(index for index, line in enumerate(lines) if line.startswith("╰"))
-        self.assertTrue(all(line.strip() for line in lines[first_panel_line : last_panel_line + 1]))
-
-    def test_dashboard_switches_to_compact_below_two_column_threshold(self) -> None:
-        # Below 79, two cards switch to compact lines instead of 1-column panels.
-        output = _capture(
-            build_dashboard([self.codex_snap, self.claude_snap], self.now, 30), width=78
-        )
-        lines = output.splitlines()
-        self.assertFalse(any("Codex" in line and "Claude" in line for line in lines))
-        self.assertEqual(output.count("Codex"), 1)
-        self.assertEqual(output.count("Claude"), 1)
-        # Compact mode uses plain text with pace arrows (no panel borders).
-        self.assertNotIn("╭", output)
-        self.assertNotIn("╰", output)
-        # Pace arrows confirm compact notation is in use.
-        self.assertTrue(any("↑" in line or "↓" in line or "=" in line for line in lines))
-
-    def test_dashboard_stays_two_column_with_bars_collapsed_when_narrow(self) -> None:
-        # The whole point of the low two-column floor: a narrowing terminal
-        # shrinks the usage bars to nothing while keeping two columns, rather
-        # than stacking early and re-widening every card. Across the no-bar band
-        # — the exact threshold (79) through the last bar-less width (82) — the
-        # cards sit side by side yet carry no bar glyphs, just reset + pace text.
-        for width in (79, 80, 82):
-            with self.subTest(width=width):
-                output = _capture(
-                    build_dashboard([self.codex_snap, self.claude_snap], self.now, 30),
-                    width=width,
-                )
-                lines = output.splitlines()
-                self.assertTrue(
-                    any("Codex" in line and "Claude" in line for line in lines),
-                    f"Expected two columns at width {width}",
-                )
-                self.assertNotIn("▓", output)
-                self.assertNotIn("░", output)
-                # Nothing is cropped to make room: no ellipsis anywhere, and both
-                # cards keep their full reset time and pace figure.
-                self.assertNotIn("…", output)
-                self.assertIn("Mar 17 21:00", output)  # Codex weekly reset
-                self.assertIn("↑41%", output)  # Codex weekly pace
-                self.assertIn("Mar 17 20:00", output)  # Claude weekly reset
-                self.assertIn("↓25%", output)  # Claude 5h pace
-
-    def test_dashboard_two_column_keeps_bars_above_collapse_band(self) -> None:
-        # Bracket the other side of the transition: at a comfortably wide
-        # two-column width the usage bars are still present, so the collapse is
-        # width-driven rather than always-off.
-        output = _capture(
-            build_dashboard([self.codex_snap, self.claude_snap], self.now, 30), width=92
-        )
-        self.assertTrue(
-            any("Codex" in line and "Claude" in line for line in output.splitlines()),
-            "Expected two columns at width 92",
-        )
-        self.assertIn("▓", output)
+        self.assertIn("refreshing 1.4s", output)
 
     def test_single_panel_at_narrow_width(self) -> None:
         dashboard = build_dashboard([self.codex_snap], self.now, 30)
@@ -2047,11 +1800,9 @@ class DashboardTests(unittest.TestCase):
 
 class LoadingScreenTests(unittest.TestCase):
     def test_loading_screen_content(self) -> None:
-        now = datetime(2026, 3, 14, 8, 22, 30)
-        screen = build_loading_screen("Fetching data...", now, 2.3)
+        screen = build_loading_screen("Fetching data...", 2.3)
         output = _capture(screen, width=80)
-        self.assertIn("Warming Up", output)
-        self.assertIn("Starting up 2.3s", output)
+        self.assertIn("starting 2.3s", output)
         self.assertIn("Fetching data...", output)
 
 
@@ -2206,13 +1957,13 @@ class NoANSIRegressionTests(unittest.TestCase):
         ):
             with self.subTest(provider=name):
                 snap = ProviderSnapshot(name=name, ok=True, source="cli", data=data)
-                output = _capture(build_provider_panel(snap, now), width=44)
+                output = _capture(_provider_view(snap, now), width=44)
                 self._assert_no_ansi(output)
 
     def test_error_panel_no_ansi(self) -> None:
         now = datetime(2026, 3, 14, 8, 22, 30)
         snap = ProviderSnapshot(name="Claude", ok=False, source="cli", error="rate limited")
-        output = _capture(build_provider_panel(snap, now), width=44)
+        output = _capture(_provider_view(snap, now), width=44)
         self._assert_no_ansi(output)
 
     def test_dashboard_no_ansi(self) -> None:
@@ -2230,8 +1981,7 @@ class NoANSIRegressionTests(unittest.TestCase):
         self._assert_no_ansi(output)
 
     def test_loading_screen_no_ansi(self) -> None:
-        now = datetime(2026, 3, 14, 8, 22, 30)
-        output = _capture(build_loading_screen("loading...", now, 1.5), width=80)
+        output = _capture(build_loading_screen("loading...", 1.5), width=80)
         self._assert_no_ansi(output)
 
 
@@ -2246,34 +1996,8 @@ class NarrowTerminalTests(unittest.TestCase):
             source="cli",
             data={"five_hour_percent_left": 50, "weekly_percent_left": 80},
         )
-        output = _capture(build_provider_panel(snap, now), width=30)
+        output = _capture(_provider_view(snap, now), width=30)
         self.assertIn("Codex", output)
-
-    def test_provider_panel_pace_cell_uses_arrow_at_narrow_width(self) -> None:
-        # End-to-end: confirm PaceLabel inside build_provider_panel actually
-        # collapses to arrow notation when rendered at a narrow console width.
-        # 50% remaining on a 5h window with reset 1h away → "under" pace.
-        now = datetime(2026, 3, 14, 8, 22, 30)
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 50,
-                "five_hour_reset": "Resets 9:22 AM",
-                "weekly_percent_left": 80,
-                "weekly_reset": "Resets Mar 21 at 8:22 AM",
-            },
-        )
-        narrow = _capture(build_provider_panel(snap, now), width=44)
-        # At 44 cols the pace cell must be compacted — no "under"/"over" words.
-        self.assertNotIn("under", narrow)
-        self.assertNotIn("over", narrow)
-        # Either an arrow, equals, or em dash must appear in the pace column.
-        self.assertTrue(
-            any(token in narrow for token in ("↑", "↓", "=", "—")),
-            "Expected compact pace token (arrow/=/—) at narrow width",
-        )
 
     def test_dashboard_single_column_at_narrow_width(self) -> None:
         now = datetime(2026, 3, 14, 8, 22, 30)
@@ -2309,7 +2033,7 @@ class CountdownDisplayTests(unittest.TestCase):
             with self.subTest(seconds=seconds):
                 dashboard = build_dashboard([snap], now, seconds)
                 output = _capture(dashboard, width=80)
-                self.assertIn(f"↻ {seconds}s", output)
+                self.assertIn(f"refresh in {seconds}s", output)
 
     def test_updating_shows_elapsed(self) -> None:
         now = datetime(2026, 3, 14, 8, 22, 30)
@@ -2318,7 +2042,7 @@ class CountdownDisplayTests(unittest.TestCase):
         )
         dashboard = build_dashboard([snap], now, 0, updating=True, update_elapsed=3.7)
         output = _capture(dashboard, width=80)
-        self.assertIn("↻ 3.7s", output)
+        self.assertIn("refreshing 3.7s", output)
 
 
 class AuthFixPanelTests(unittest.TestCase):
@@ -2329,7 +2053,7 @@ class AuthFixPanelTests(unittest.TestCase):
         snap = ProviderSnapshot(
             name="Antigravity", ok=False, source="api", error="auth failed: run agy"
         )
-        panel = build_provider_panel(snap, self.now, auth_fix_key="1")
+        panel = _provider_view(snap, self.now, auth_fix_key="1")
         output = _capture(panel, width=60)
         self.assertIn("auth error", output)
         self.assertIn("[1]", output)
@@ -2341,31 +2065,24 @@ class AuthFixPanelTests(unittest.TestCase):
         snap = ProviderSnapshot(
             name="Antigravity", ok=False, source="api", error=ANTIGRAVITY_AUTH_RETRY_MESSAGE
         )
-        panel = build_provider_panel(snap, self.now, auth_fix_key="1")
+        panel = _provider_view(snap, self.now, auth_fix_key="1")
         output = _capture(panel, width=70)
         self.assertIn("retrying", output)
         self.assertIn("values may be stale", output)
         self.assertNotIn("auth error", output)
-        self.assertEqual(panel.border_style, "text.yellow")
 
     def test_non_auth_error_shows_raw_error(self) -> None:
         snap = ProviderSnapshot(name="Claude", ok=False, source="api", error="connection timeout")
-        panel = build_provider_panel(snap, self.now, auth_fix_key=None)
+        panel = _provider_view(snap, self.now, auth_fix_key=None)
         output = _capture(panel, width=60)
         self.assertIn("error:", output)
         self.assertIn("connection timeout", output)
         self.assertNotIn("to fix", output)
 
-    def test_auth_error_keeps_red_border(self) -> None:
-        snap = ProviderSnapshot(name="Claude", ok=False, source="api", error="authenticate failed")
-        panel = build_provider_panel(snap, self.now, auth_fix_key="2")
-        # Panel border_style is set to "text.red" — verify by checking the Panel object
-        self.assertEqual(panel.border_style, "text.red")
-
     def test_auth_fix_key_none_on_error_shows_normal_error(self) -> None:
         """When auth_fix_key is not passed, error panel is unchanged from current behavior."""
         snap = ProviderSnapshot(name="Codex", ok=False, source="api", error="HTTP 500 server error")
-        panel = build_provider_panel(snap, self.now)
+        panel = _provider_view(snap, self.now)
         output = _capture(panel, width=60)
         self.assertIn("error:", output)
         self.assertIn("HTTP 500 server error", output)
@@ -2385,11 +2102,11 @@ class AuthFixFooterTests(unittest.TestCase):
         fix_actions = {"1": ("Antigravity", "cli", "agy")}
         dashboard = build_dashboard(snaps, self.now, 30, fix_actions=fix_actions)
         output = _capture(dashboard, width=80)
-        self.assertIn("[1]", output)
-        self.assertIn("fix Antigravity", output)
+        self.assertIn("1 fix Antigravity", output)
         # Standard hints still present
-        self.assertIn("[q]", output)
-        self.assertIn("[r]", output)
+        self.assertIn("q quit", output)
+        self.assertIn("r refresh", output)
+        self.assertIn("t History", output)
 
     def test_footer_multiple_fix_hints_in_order(self) -> None:
         snaps = [
@@ -2402,10 +2119,8 @@ class AuthFixFooterTests(unittest.TestCase):
         }
         dashboard = build_dashboard(snaps, self.now, 30, fix_actions=fix_actions)
         output = _capture(dashboard, width=100)
-        self.assertIn("[1]", output)
-        self.assertIn("fix Copilot", output)
-        self.assertIn("[2]", output)
-        self.assertIn("fix Antigravity", output)
+        self.assertIn("1 fix Copilot", output)
+        self.assertIn("2 fix Antigravity", output)
 
     def test_footer_no_fix_hints_when_empty(self) -> None:
         snaps = [
@@ -2442,276 +2157,7 @@ class AuthFixFooterTests(unittest.TestCase):
         self.assertNotIn("auth failed", output)
 
 
-class CompactModeTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.now = datetime(2026, 3, 14, 8, 22, 30)
-
-    # -- _compact_window_parts -------------------------------------------------
-
-    def test_compact_window_parts_error_snapshot_returns_empty(self) -> None:
-        snap = ProviderSnapshot(name="Codex", ok=False, source="cli", error="timeout")
-        self.assertEqual(_compact_window_parts(snap, self.now), [])
-
-    def test_compact_window_parts_vibe_usage_to_remaining(self) -> None:
-        snap = ProviderSnapshot(
-            name="Vibe",
-            ok=True,
-            source="api",
-            data={
-                "usage_percent": 1.17,
-                "start_date": "2026-03-01T00:00:00+00:00",
-                "end_date": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 1)
-        text = result[0][0]
-        self.assertIn("mo:", text)
-        # 1.17% used leaves 98.83, which truncates to 98 rather than rounding to 99.
-        self.assertIn("98%", text)
-        self.assertTrue(any(c in text for c in "↑↓=—"))
-
-    def test_compact_window_parts_vibe_non_numeric_usage_returns_empty(self) -> None:
-        snap = ProviderSnapshot(
-            name="Vibe",
-            ok=True,
-            source="api",
-            data={"usage_percent": "unknown"},
-        )
-        self.assertEqual(_compact_window_parts(snap, self.now), [])
-
-    def test_compact_window_parts_unknown_provider_returns_empty(self) -> None:
-        snap = ProviderSnapshot(
-            name="Foobar",
-            ok=True,
-            source="cli",
-            data={"some_key": 42},
-        )
-        self.assertEqual(_compact_window_parts(snap, self.now), [])
-
-    def test_compact_window_parts_codex_fractional_below_ten(self) -> None:
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 5.5,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 2)
-        texts = [text for text, _ in result]
-        self.assertIn("5h:5.5%", texts[0])
-        self.assertIn("1w:91%", texts[1])
-
-    def test_compact_window_parts_vibe_fractional_below_ten(self) -> None:
-        snap = ProviderSnapshot(
-            name="Vibe",
-            ok=True,
-            source="api",
-            data={
-                "usage_percent": 94.5,
-                "start_date": "2026-03-01T00:00:00+00:00",
-                "end_date": "2026-04-01T00:00:00+00:00",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 1)
-        self.assertIn("mo:5.5%", result[0][0])
-
-    def test_compact_window_parts_codex_standard_format(self) -> None:
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 68,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 2)
-        texts = [text for text, _ in result]
-        self.assertIn("5h:", texts[0])
-        self.assertIn("68%", texts[0])
-        self.assertIn("1w:", texts[1])
-        self.assertIn("91%", texts[1])
-        for text in texts:
-            self.assertTrue(any(c in text for c in "↑↓=—"))
-        for _text, style in result:
-            self.assertIn(style, ("text.green", "text.red", "text.yellow", "text.muted"))
-
-    def test_compact_window_parts_antigravity_cg_windows(self) -> None:
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 86,
-                "five_hour_reset": "resets in 3h 19m",
-                "weekly_percent_left": 96,
-                "weekly_reset": "resets in 5d 18h",
-                "third_party_five_hour_percent_left": 55,
-                "third_party_five_hour_reset": "Resets 9:22 AM",
-                "third_party_weekly_percent_left": 72,
-                "third_party_weekly_reset": "Resets Mar 21 at 8:22 AM",
-            },
-        )
-        result = _compact_window_parts(snap, self.now)
-        self.assertEqual(len(result), 4)
-        labels = [part.split(":")[0] for part, _ in result]
-        self.assertEqual(labels, ["5h", "1w", "cg5", "cg1w"])
-
-    # -- _build_compact_lines --------------------------------------------------
-
-    def test_build_compact_lines_no_active_returns_empty(self) -> None:
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 0,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        self.assertEqual(_build_compact_lines([snap], self.now), [])
-
-    def test_build_compact_lines_multiple_providers_layout(self) -> None:
-        codex = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 68,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        claude = ProviderSnapshot(
-            name="Claude",
-            ok=True,
-            source="cli",
-            data={
-                "session_percent_left": 73,
-                "primary_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 64,
-                "secondary_reset": "Resets Mar 17 at 8 PM",
-            },
-        )
-        lines = [
-            _capture(r, width=120).rstrip() for r in _build_compact_lines([codex, claude], self.now)
-        ]
-        self.assertTrue(any("Codex" in line for line in lines))
-        self.assertTrue(any("Claude" in line for line in lines))
-        # Blank line between providers
-        self.assertIn("", [ln.strip() for ln in lines])
-        # Names aligned at the same column
-        codex_line = next(ln for ln in lines if "Codex" in ln)
-        claude_line = next(ln for ln in lines if "Claude" in ln)
-        self.assertEqual(codex_line.index("Codex"), claude_line.index("Claude"))
-
-    def test_build_compact_lines_antigravity_max_two_windows_per_line(self) -> None:
-        antigravity = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 86,
-                "five_hour_reset": "resets in 3h 19m",
-                "weekly_percent_left": 96,
-                "weekly_reset": "resets in 5d 18h",
-                "third_party_five_hour_percent_left": 55,
-                "third_party_five_hour_reset": "Resets 9:22 AM",
-                "third_party_weekly_percent_left": 72,
-                "third_party_weekly_reset": "Resets Mar 21 at 8:22 AM",
-            },
-        )
-        lines = [
-            _capture(r, width=120).rstrip() for r in _build_compact_lines([antigravity], self.now)
-        ]
-        self.assertEqual(len(lines), 2)
-        self.assertIn("5h:", lines[0])
-        self.assertIn("1w:", lines[0])
-        self.assertIn("cg5:", lines[1])
-        self.assertIn("cg1w:", lines[1])
-
-    # -- _ResponsiveDashboardBody ----------------------------------------------
-
-    def test_responsive_body_below_threshold_renders_compact(self) -> None:
-        codex = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 68,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        panels = [build_provider_panel(codex, self.now)]
-        compact = _build_compact_lines([codex], self.now)
-        body = _ResponsiveDashboardBody(panels, compact)
-        output = _capture(body, width=70)
-        self.assertIn("Codex", output)
-        self.assertNotIn("╭", output)
-        self.assertNotIn("╰", output)
-
-    def test_dashboard_compact_shows_decimal_for_fractional_percent(self) -> None:
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 5.5,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        output = _capture(build_dashboard([snap], self.now, 30), width=78)
-        self.assertIn("5.5%", output)
-        self.assertIn("91%", output)
-
-    def test_responsive_body_above_threshold_renders_panels(self) -> None:
-        codex = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 68,
-                "five_hour_reset": "Resets 1:16 PM (EDT)",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        panels = [build_provider_panel(codex, self.now)]
-        compact = _build_compact_lines([codex], self.now)
-        body = _ResponsiveDashboardBody(panels, compact)
-        output = _capture(body, width=92)
-        self.assertIn("Codex", output)
-        self.assertIn("╭", output)
-
-
-if __name__ == "__main__":
-    unittest.main()
-
-
-# ---------------------------------------------------------------------------
-# Characterization tests — pin exact string output BEFORE refactor
-# ---------------------------------------------------------------------------
-from gradus.ui import _billing_cycle_pace_label, _pace_label  # noqa: E402
-
-
-class PaceLabelCharacterizationTests(unittest.TestCase):
+class PaceCharacterizationTests(unittest.TestCase):
     """Pin the exact return values of _pace_label and _billing_cycle_pace_label.
 
     These tests must stay green across any refactor that preserves existing
@@ -2804,131 +2250,6 @@ class PaceLabelCharacterizationTests(unittest.TestCase):
         self.assertNotEqual(copilot_idx, -1)
         self.assertLess(codex_idx, copilot_idx)
 
-    def test_dashboard_odd_exhausted_count_all_use_micro_card_style(self) -> None:
-        # Regression: with three exhausted providers, the first two paired up
-        # as condensed micro-cards but the trailing unpaired one fell back to
-        # the taller full depleted panel — an inconsistent look. All three
-        # must now render with the same single-line "0% until <reset>" micro
-        # format.
-        antigravity_depleted = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0,
-                "five_hour_reset": "Resets 19:16",
-                "weekly_percent_left": 0,
-                "weekly_reset": "Resets 19:16",
-            },
-        )
-        copilot_depleted = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Jul 31 20:00"},
-        )
-        vibe_depleted = ProviderSnapshot(
-            name="Vibe",
-            ok=True,
-            source="cli",
-            data={"usage_percent": 100.0, "reset_at": "Resets Jul 31 20:00"},
-        )
-        group = build_dashboard(
-            [antigravity_depleted, copilot_depleted, vibe_depleted], self.now, 79
-        )
-        output = _capture(group, width=90)
-        self.assertIn("Antigravity [!]", output)
-        self.assertIn("Copilot [!]", output)
-        self.assertIn("Mistral [!]", output)
-        self.assertEqual(output.count("0% until"), 3)
-
-    def test_dashboard_single_exhausted_provider_uses_micro_card_style(self) -> None:
-        # Regression: a lone exhausted provider (alongside an active one) used
-        # to fall back to the taller full depleted panel, which shows "0%"
-        # and "until <reset>" in separate table cells rather than the
-        # condensed micro-card's single contiguous "0% until <reset>" string.
-        codex_active = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 68,
-                "five_hour_reset": "Resets 1:16 PM",
-                "weekly_percent_left": 91,
-                "weekly_reset": "Resets Mar 17 at 9 PM",
-            },
-        )
-        copilot_depleted = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Apr 01"},
-        )
-        group = build_dashboard([codex_active, copilot_depleted], self.now, 30)
-        output = _capture(group, width=90)
-        self.assertIn("Copilot [!]", output)
-        self.assertIn("0% until Apr 01", output)
-
-    def test_dashboard_even_exhausted_count_all_pair_up(self) -> None:
-        # Characterization: this branch predates the odd-leftover fix, but is
-        # adjacent code exercised by the same pairing loop — lock in that an
-        # even count of exhausted providers pairs up completely, with no
-        # trailing DynamicMicroDepletedSingle card.
-        antigravity_depleted = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0,
-                "five_hour_reset": "Resets 19:16",
-                "weekly_percent_left": 0,
-                "weekly_reset": "Resets 19:16",
-            },
-        )
-        claude_depleted = ProviderSnapshot(
-            name="Claude",
-            ok=True,
-            source="cli",
-            data={
-                "session_percent_left": 0,
-                "primary_reset": "Resets 19:16",
-                "weekly_percent_left": 0,
-                "secondary_reset": "Resets 19:16",
-            },
-        )
-        copilot_depleted = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Jul 31 20:00"},
-        )
-        vibe_depleted = ProviderSnapshot(
-            name="Vibe",
-            ok=True,
-            source="cli",
-            data={"usage_percent": 100.0, "reset_at": "Resets Jul 31 20:00"},
-        )
-        group = build_dashboard(
-            [antigravity_depleted, claude_depleted, copilot_depleted, vibe_depleted],
-            self.now,
-            30,
-        )
-        output = _capture(group, width=90)
-        lines = output.splitlines()
-        self.assertTrue(
-            any("Antigravity" in line and "Claude" in line for line in lines),
-            "expected the first exhausted pair on the same micro-card row",
-        )
-        self.assertTrue(
-            any("Copilot" in line and "Mistral" in line for line in lines),
-            "expected the second exhausted pair on the same micro-card row",
-        )
-        self.assertEqual(output.count("0% until"), 4)
-
-    # ------------------------------------------------------------------
-    # Mistral: "Vibe" (API) and "Vibe Code" merge into one TUI card
-    # ------------------------------------------------------------------
-
     def _mistral(self, name: str, usage: float | None, ok: bool = True) -> ProviderSnapshot:
         if not ok:
             return ProviderSnapshot(name=name, ok=False, source="api", error="boom")
@@ -2964,7 +2285,7 @@ class PaceLabelCharacterizationTests(unittest.TestCase):
             ),
             width=100,
         )
-        self.assertNotIn("0% until", output)
+        self.assertNotIn("empty", output)
         self.assertIn("40%", output)
 
     def test_both_allowances_exhausted_is_a_depleted_mistral_card(self) -> None:
@@ -2974,8 +2295,10 @@ class PaceLabelCharacterizationTests(unittest.TestCase):
             ),
             width=100,
         )
-        self.assertIn("Mistral [!]", output)
-        self.assertIn("0% until Oct 01", output)
+        self.assertIn("Mistral !", output)
+        self.assertIn("0.0%", output)
+        self.assertIn("empty", output)
+        self.assertIn("Oct 01", output)
 
     def test_one_failed_allowance_shows_only_the_other_bar(self) -> None:
         merged = merge_mistral_snapshots(
@@ -3000,20 +2323,6 @@ class PaceLabelCharacterizationTests(unittest.TestCase):
         )
         self.assertEqual([snap.name for snap in merged], ["Codex", "Mistral"])
 
-    def test_mistral_compact_line_carries_both_allowances(self) -> None:
-        (card,) = merge_mistral_snapshots(
-            [self._mistral("Vibe", 20.0), self._mistral("Vibe Code", 60.0)]
-        )
-        parts = [text for text, _ in _compact_window_parts(card, self.now)]
-        self.assertEqual(len(parts), 2)
-        self.assertTrue(parts[0].startswith("api:80"))
-        self.assertTrue(parts[1].startswith("vibe:40"))
-
-    # ------------------------------------------------------------------
-    # _billing_cycle_pace_label — naive date-only billing cycle
-    # 2026-03-01..2026-03-20, now=2026-03-14T08:22:30 → ~29.7% remaining
-    # ------------------------------------------------------------------
-
     def test_billing_cycle_pace_label_on_pace_naive(self) -> None:
         result = _billing_cycle_pace_label(30, "2026-03-01", "2026-03-20", self.now)
         self.assertEqual(result, "on pace")
@@ -3025,331 +2334,6 @@ class PaceLabelCharacterizationTests(unittest.TestCase):
     def test_billing_cycle_pace_label_over_naive(self) -> None:
         result = _billing_cycle_pace_label(20, "2026-03-01", "2026-03-20", self.now)
         self.assertEqual(result, "10% behind")
-
-
-class ExtractDepletedResetStrTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.now = datetime(2026, 3, 14, 8, 22, 30)
-
-    def test_extract_reset_str_known_provider_window_depleted(self) -> None:
-        snap = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "2026-03-20T12:00:00Z"},
-        )
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "2026-03-20T12:00:00Z")
-
-    def test_extract_reset_str_antigravity_cg_window_depleted(self) -> None:
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "third_party_five_hour_percent_left": 0.0,
-                "third_party_five_hour_reset": "2026-03-21T15:00:00Z",
-            },
-        )
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "2026-03-21T15:00:00Z")
-
-    def test_extract_reset_str_fallback_keys(self) -> None:
-        snap = ProviderSnapshot(
-            name="CustomProvider",
-            ok=True,
-            source="api",
-            data={"weekly_reset_at": "2026-04-01"},
-        )
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "2026-04-01")
-
-    def test_extract_reset_str_returns_none_when_no_reset_found(self) -> None:
-        snap = ProviderSnapshot(
-            name="CustomProvider",
-            ok=True,
-            source="api",
-            data={},
-        )
-        self.assertIsNone(_extract_depleted_reset_str(snap, self.now))
-
-    def test_extract_reset_str_antigravity_cross_window_picks_soonest_blocking_pool(self) -> None:
-        # Native pool is blocked solely by 5h (resets 8pm); third-party pool
-        # is blocked solely by cg5 (resets 9am, earlier). The provider is
-        # usable again the moment either pool clears, so the soonest (9am)
-        # is correct — not native 5h just because it iterates first. Reset
-        # strings use the real "Resets <date> at <time>" format providers.py
-        # emits (raw ISO strings never reach this function in production).
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 08:00 PM",
-                "weekly_percent_left": 50.0,
-                "third_party_five_hour_percent_left": 0.0,
-                "third_party_five_hour_reset": "Resets Mar 14 at 09:00 AM",
-                "third_party_weekly_percent_left": 50.0,
-            },
-        )
-        self.assertTrue(_provider_is_empty(snap, self.now))
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "Resets Mar 14 at 09:00 AM")
-
-    def test_extract_reset_str_antigravity_within_pool_picks_latest_depleted_window(self) -> None:
-        # Native pool has BOTH windows depleted (5h resets 9am, weekly resets
-        # 11am same day) -- the pool doesn't clear until the LATER of the two
-        # (11am), not whichever window iterates first (5h). Third-party pool
-        # is blocked only by cg5, resetting the next day (much later), so
-        # native's 11am correctly wins the overall soonest-pool selection --
-        # a wrong within-pool pick (9am) would surface directly in the result.
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 09:00 AM",
-                "weekly_percent_left": 0.0,
-                "weekly_reset": "Resets Mar 14 at 11:00 AM",
-                "third_party_five_hour_percent_left": 0.0,
-                "third_party_five_hour_reset": "Resets Mar 15 at 09:00 AM",
-                "third_party_weekly_percent_left": 50.0,
-            },
-        )
-        self.assertTrue(_provider_is_empty(snap, self.now))
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "Resets Mar 14 at 11:00 AM")
-
-    def test_extract_reset_str_antigravity_third_party_absent_picks_soonest_native_window(
-        self,
-    ) -> None:
-        # Accounts with no C+G tracking report third-party fields as None
-        # entirely (not 0%), so `_provider_is_empty`'s two-pool AND can never
-        # fire -- an absent pool's blocked flag is permanently False. It
-        # falls back to "every available window depleted", which un-exhausts
-        # the instant ANY currently-depleted window recovers -- the soonest
-        # (min) of native's two resets, not the latest (max) a present pool
-        # would use. Reporting the later one would overstate the wait far
-        # beyond how long the card actually stays up.
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 11:00 AM",
-                "weekly_percent_left": 0.0,
-                "weekly_reset": "Resets Mar 19 at 09:00 AM",
-                "third_party_five_hour_percent_left": None,
-                "third_party_weekly_percent_left": None,
-            },
-        )
-        self.assertTrue(_provider_is_empty(snap, self.now))
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "Resets Mar 14 at 11:00 AM")
-
-    def test_extract_reset_str_codex_uses_latest_depleted_native_window(self) -> None:
-        # Native 5h/1w are tranches of one quota and *either* window at 0%
-        # blocks the provider (OR). That only clears once BOTH depleted
-        # windows have reset, so this is the latest (max) of the two resets
-        # (Mar 19), not the soonest (min).
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 11:00 AM",
-                "weekly_percent_left": 0.0,
-                "weekly_reset": "Resets Mar 19 at 09:00 AM",
-            },
-        )
-        self.assertTrue(_provider_is_empty(snap, self.now))
-        self.assertEqual(_extract_depleted_reset_str(snap, self.now), "Resets Mar 19 at 09:00 AM")
-
-
-class MicroDepletedPanelTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.now = datetime(2026, 3, 14, 8, 22, 30)
-
-    def test_micro_depleted_panel_antigravity_cross_window_shows_soonest_pool_reset(self) -> None:
-        # Regression test through the actual live-rendered path: exhausted
-        # Antigravity always reaches the micro-card (never build_provider_panel),
-        # so this must exercise build_micro_depleted_panel directly.
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 08:00 PM",
-                "weekly_percent_left": 50.0,
-                "third_party_five_hour_percent_left": 0.0,
-                "third_party_five_hour_reset": "Resets Mar 14 at 09:00 AM",
-                "third_party_weekly_percent_left": 50.0,
-            },
-        )
-        panel = build_micro_depleted_panel(snap, self.now, width=25)
-        output = _capture(panel, width=25)
-        self.assertIn("0% until 09:00", output)
-        self.assertNotIn("20:00", output)
-
-    def test_micro_depleted_panel_antigravity_within_pool_shows_latest_depleted_window(
-        self,
-    ) -> None:
-        # Native pool has both windows depleted (5h resets 9am, weekly resets
-        # 11am same day); native wins the soonest-pool selection over
-        # third-party's next-day reset. Must show 11am (the later, correct
-        # within-pool clear time), not 9am (the first-iterated window).
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 09:00 AM",
-                "weekly_percent_left": 0.0,
-                "weekly_reset": "Resets Mar 14 at 11:00 AM",
-                "third_party_five_hour_percent_left": 0.0,
-                "third_party_five_hour_reset": "Resets Mar 15 at 09:00 AM",
-                "third_party_weekly_percent_left": 50.0,
-            },
-        )
-        panel = build_micro_depleted_panel(snap, self.now, width=25)
-        output = _capture(panel, width=25)
-        self.assertIn("0% until 11:00", output)
-        self.assertNotIn("09:00", output)
-        self.assertNotIn("Mar 15", output)
-
-    def test_micro_depleted_panel_antigravity_third_party_absent_shows_soonest_native_window(
-        self,
-    ) -> None:
-        # Live-render counterpart: an account with no C+G tracking (third-party
-        # fields entirely None) must show native's soonest depleted window
-        # (11am), not the later one (Mar 19) a two-pool-present account would
-        # use.
-        snap = ProviderSnapshot(
-            name="Antigravity",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 11:00 AM",
-                "weekly_percent_left": 0.0,
-                "weekly_reset": "Resets Mar 19 at 09:00 AM",
-                "third_party_five_hour_percent_left": None,
-                "third_party_weekly_percent_left": None,
-            },
-        )
-        panel = build_micro_depleted_panel(snap, self.now, width=25)
-        output = _capture(panel, width=25)
-        self.assertIn("0% until 11:00", output)
-        self.assertNotIn("Mar 19", output)
-        self.assertNotIn("09:00", output)
-
-    def test_build_micro_depleted_panel_strips_http_suffix(self) -> None:
-        snap = ProviderSnapshot(
-            name="Copilot [HTTP]",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Apr 01"},
-        )
-        panel = build_micro_depleted_panel(snap, self.now, width=25)
-        self.assertEqual(panel.width, 25)
-        output = _capture(panel, width=25)
-        self.assertIn("Copilot", output)
-        self.assertNotIn("Copilot [HTTP]", output)
-        self.assertIn("[!]", output)
-        self.assertIn("0% until Apr 01", output)
-
-    def test_build_micro_depleted_panel_handles_missing_reset(self) -> None:
-        snap = ProviderSnapshot(name="Claude", ok=True, source="http", data={})
-        panel = build_micro_depleted_panel(snap, self.now)
-        output = _capture(panel)
-        self.assertIn("0% until n/a", output)
-
-    def test_codex_micro_depleted_panel_renders_depleted_view(self) -> None:
-        # Exercises the live render path (build_dashboard's
-        # DynamicMicroDepletedSingle/Pair both call build_micro_depleted_panel)
-        # and asserts the card shows native's own latest reset (the provider
-        # stays blocked until BOTH depleted native windows clear).
-        snap = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="cli",
-            data={
-                "five_hour_percent_left": 0.0,
-                "five_hour_reset": "Resets Mar 14 at 11:00 AM",
-                "weekly_percent_left": 0.0,
-                "weekly_reset": "Resets Mar 19 at 09:00 AM",
-            },
-        )
-        self.assertTrue(_provider_is_empty(snap, self.now))
-        panel = build_micro_depleted_panel(snap, self.now, width=25)
-        output = _capture(panel, width=25)
-        self.assertIn("Mar 19", output)
-        self.assertIn("09:00", output)
-        self.assertNotIn("11:00", output)
-
-
-class DynamicMicroDepletedPairTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.now = datetime(2026, 3, 14, 8, 22, 30)
-
-    def test_dynamic_micro_depleted_pair_renders_side_by_side(self) -> None:
-        snap1 = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Apr 01"},
-        )
-        snap2 = ProviderSnapshot(
-            name="Codex",
-            ok=True,
-            source="http",
-            data={"five_hour_percent_left": 0.0, "five_hour_reset_at": "in 3h37m30s"},
-        )
-        pair = DynamicMicroDepletedPair(snap1, snap2, self.now)
-        output = _capture(pair, width=50)
-        self.assertIn("Copilot", output)
-        self.assertIn("Codex", output)
-        self.assertIn("0% until Apr 01", output)
-        self.assertIn("0% until 11:59", output)
-
-
-class DynamicMicroDepletedSingleTests(unittest.TestCase):
-    def setUp(self) -> None:
-        self.now = datetime(2026, 3, 14, 8, 22, 30)
-
-    def test_dynamic_micro_depleted_single_renders_micro_content(self) -> None:
-        snap = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Apr 01"},
-        )
-        single = DynamicMicroDepletedSingle(snap, self.now)
-        output = _capture(single, width=50)
-        self.assertIn("Copilot", output)
-        self.assertIn("[!]", output)
-        self.assertIn("0% until Apr 01", output)
-
-    def test_dynamic_micro_depleted_single_renders_one_box_unlike_pair(self) -> None:
-        # A Single card fills the entire available column width as *one*
-        # panel, unlike Pair which splits that same width between *two*
-        # side-by-side panels. This is the one behavior Single adds over
-        # calling build_micro_depleted_panel directly, and it's the reason
-        # Single exists (an odd-leftover/lone provider shouldn't get a
-        # half-width, mismatched micro card).
-        snap = ProviderSnapshot(
-            name="Copilot",
-            ok=True,
-            source="http",
-            data={"premium_percent_left": 0.0, "premium_reset": "Resets Apr 01"},
-        )
-        single_output = _capture(DynamicMicroDepletedSingle(snap, self.now), width=50)
-        self.assertEqual(single_output.count("╭"), 1)
-        single_border = next(line for line in single_output.splitlines() if line.startswith("╭"))
-        self.assertEqual(len(single_border), 50)
-
-        pair_output = _capture(DynamicMicroDepletedPair(snap, snap, self.now), width=50)
-        self.assertEqual(pair_output.count("╭"), 2)
 
 
 class ProviderCreditHelpersTests(unittest.TestCase):

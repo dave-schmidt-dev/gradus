@@ -25,6 +25,7 @@ Planned as 1.11.0.
 
 ### Changed
 
+- The terminal dashboard shows every provider in one aligned list with much longer bars, replacing the two-column cards, the small cards for exhausted providers and the separate narrow layout. Exhausted providers now stay visible at every width.
 - The terminal History tab is rebuilt. Every usage window appears at once on a shared timeline (7 days, 3 days or 24 hours) with its current level, low point and time spent at 0%, above a large chart of the selected window with its even-pace line and refills. Arrow keys choose the window and move through time, `z` zooms and `n` returns to now.
 - Qualified the local validation pins on macOS 27.3.
 - The Mac menu-bar app now sends usage-warning notifications, once per warning episode and remembered across relaunch and reboot, with a "Usage warnings" toggle in Settings. They no longer depend on the TUI being open, and the TUI is now display-only, so opening it no longer re-sends alerts for providers already running low.

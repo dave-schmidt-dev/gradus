@@ -20,6 +20,7 @@ from unittest.mock import patch
 from rich.console import Console
 
 from gradus.__main__ import _canonical_snapshots
+from gradus.now_view import build_dashboard
 from gradus.parsing import AntigravityStatus
 from gradus.providers import (
     AntigravityProvider,
@@ -28,7 +29,7 @@ from gradus.providers import (
     fetch_provider_snapshot,
 )
 from gradus.snapshot import build_snapshot_v2_payload
-from gradus.ui import THEME, build_dashboard
+from gradus.ui import THEME
 
 NOW = datetime(2026, 10, 15, 12, 0, 0, tzinfo=timezone.utc)
 

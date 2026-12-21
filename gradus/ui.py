@@ -9,16 +9,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from rich.console import Console, ConsoleOptions, Group, RenderableType, RenderResult
-from rich.panel import Panel
-from rich.segment import Segment
 from rich.spinner import Spinner
-from rich.table import Table
 from rich.text import Text
 from rich.theme import Theme
 
 from .providers import ProviderSnapshot
 from .snapshot import (
-    is_antigravity_auth_retry,
     normalized_warning_windows,
     pace_delta,
     percent_is_depleted,
@@ -29,6 +25,7 @@ from .snapshot import (
     warning_window_ids,
 )
 from .snapshot import parse_reset_target as _parse_reset_target
+from .tui_chrome import build_header
 
 THEME = Theme(
     {
@@ -301,23 +298,6 @@ def _truncate(text: str, width: int) -> str:
     if width <= 1:
         return text[:width]
     return text[: width - 1] + "…"
-
-
-def _countdown_label(reset_text: str | None, now: datetime) -> str | None:
-    target = _parse_reset_target(reset_text, now)
-    if target is None:
-        return None
-    delta = target - now
-    total_minutes = int(delta.total_seconds() // 60)
-    if total_minutes < 0:
-        return None
-    hours, minutes = divmod(total_minutes, 60)
-    days, hours = divmod(hours, 24)
-    if days > 0:
-        return f"in {days}d {hours}h"
-    if hours > 0:
-        return f"in {hours}h {minutes}m"
-    return f"in {minutes}m"
 
 
 def _format_clock(hour: int, minute: int) -> str:
@@ -653,6 +633,7 @@ MISTRAL_ENTRY_NAMES = frozenset({"Vibe", "Vibe Code"})
 
 ACCENT_STYLES: dict[str, str] = {
     "Codex": "accent.codex",
+    "Antigravity": "accent.gemini",
     "Claude": "accent.claude",
     "Gemini": "accent.gemini",
     "Copilot": "accent.copilot",
@@ -661,12 +642,6 @@ ACCENT_STYLES: dict[str, str] = {
     "Mistral": "accent.vibe",
     "OpenCode Go": "accent.opencode",
 }
-
-# Display-only title overrides, keyed by canonical provider name. Empty now that
-# the Antigravity card is a first-class provider (no longer a relabeled Gemini
-# probe); kept as the extension point for any future rename that must not disturb
-# a provider's config/dispatch/warning key.
-DISPLAY_TITLES: dict[str, str] = {}
 
 
 # ---------------------------------------------------------------------------
@@ -745,56 +720,13 @@ class PercentageBar:
         return min(width - 1, int(position))
 
 
-# Below this console width the 2-panel grid can't fit a full 12-char pace cell
-# without truncation. ~46 chars per panel + grid padding ≈ 93.
-_NARROW_CONSOLE_WIDTH = 93
+class RowCollector:
+    """Collect rendered row cells for the aligned Now list.
 
-
-def _compact_pace(pace: str) -> str:
-    """Arrow notation for the pace cell when the column gets truncated."""
-    if pace == "n/a":
-        return "—"
-    if pace == "on pace":
-        return "="
-    if pace.endswith(" ahead"):
-        return "↑" + pace[: -len(" ahead")]
-    if pace.endswith(" behind"):
-        return "↓" + pace[: -len(" behind")]
-    return pace
-
-
-class PaceLabel:
-    """Pace cell that collapses to arrow notation when the terminal is narrow.
-
-    Up arrow = above the expected trend (more remaining than pace predicts).
-    Down arrow = below the expected trend (less remaining than pace predicts).
+    Mirrors the small subset of ``rich.table.Table`` the row builders need
+    (``add_row``) so the same helpers feed every provider layout without
+    depending on Rich's table geometry.
     """
-
-    def __init__(self, pace: str) -> None:
-        self.pace = pace
-        self.style = _pace_style(pace)
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        text = self.pace
-        if console.width < _NARROW_CONSOLE_WIDTH:
-            text = _compact_pace(self.pace)
-        yield Text(text, style=self.style)
-
-
-class ResponsiveProviderBody:
-    """Provider rows with a shared, percentage-first allocation per card.
-
-    The percentage cell is always four characters wide, which accommodates the
-    widest rendered integer value (``100%``). Bars take every remaining column
-    after the normal text cells have their preferred widths, then disappear
-    entirely before Rich is asked to crop the reset or pace text.
-    """
-
-    _LABEL_WIDTH = 4
-    _PERCENT_WIDTH = 4
-    _RESET_WIDTH = 12
-    _PACE_WIDTH = 12
-    _GUTTER_WIDTH = 1
 
     def __init__(self) -> None:
         self.rows: list[
@@ -809,244 +741,13 @@ class ResponsiveProviderBody:
         reset: RenderableType,
         pace: RenderableType,
     ) -> None:
-        """Store a row until Rich supplies the card's available width."""
+        """Store one row's five cells in column order."""
         self.rows.append((label, percent, bar, reset, pace))
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        # Four gutters are needed when a bar is visible. Once it has no room,
-        # omit its column and recover one gutter for the text cells.
-        preferred_text_width = (
-            self._LABEL_WIDTH + self._PERCENT_WIDTH + self._RESET_WIDTH + self._PACE_WIDTH
-        )
-        bar_width = max(0, options.max_width - preferred_text_width - 4 * self._GUTTER_WIDTH)
-        include_bar = bar_width > 0
-
-        table = Table.grid(padding=(0, self._GUTTER_WIDTH), expand=False)
-        if include_bar:
-            table.add_column(width=self._LABEL_WIDTH, no_wrap=True, overflow="ellipsis")
-            table.add_column(width=self._PERCENT_WIDTH, no_wrap=True, overflow="ellipsis")
-            table.add_column(width=bar_width, no_wrap=True, overflow="crop")
-            table.add_column(width=self._RESET_WIDTH, no_wrap=True, overflow="ellipsis")
-            table.add_column(width=self._PACE_WIDTH, no_wrap=True, overflow="ellipsis")
-            for row in self.rows:
-                table.add_row(*row)
-        else:
-            # A zero-width Rich column cannot render reliably. Removing it is
-            # equivalent visually and lets the remaining cells use its gutter.
-            text_width = max(0, options.max_width - 3 * self._GUTTER_WIDTH)
-            label_width = min(self._LABEL_WIDTH, max(2, text_width - self._PERCENT_WIDTH))
-            remaining = max(0, text_width - label_width - self._PERCENT_WIDTH)
-            reset_width = min(self._RESET_WIDTH, (remaining + 1) // 2)
-            pace_width = min(self._PACE_WIDTH, remaining - reset_width)
-            table.add_column(width=label_width, no_wrap=True, overflow="ellipsis")
-            table.add_column(width=self._PERCENT_WIDTH, no_wrap=True, overflow="ellipsis")
-            table.add_column(width=reset_width, no_wrap=True, overflow="ellipsis")
-            table.add_column(width=pace_width, no_wrap=True, overflow="ellipsis")
-            for label, percent, _bar, reset, pace in self.rows:
-                table.add_row(label, percent, reset, pace)
-
-        yield table
-
-
-class DepletedProviderBody:
-    """Depleted rows without an unused usage-bar column.
-
-    A depleted card communicates one thing per row: ``0% until <reset>``.
-    Unlike normal usage rows, it gives the reset text every column left after
-    the label and percentage, so a discarded bar never crowds that message at
-    narrow card widths.
-    """
-
-    _LABEL_WIDTH = 4
-    _PERCENT_WIDTH = 4
-    _GUTTER_WIDTH = 1
-
-    def __init__(self) -> None:
-        self.rows: list[tuple[RenderableType, RenderableType, RenderableType]] = []
-
-    def add_row(
-        self,
-        label: RenderableType,
-        percent: RenderableType,
-        reset: RenderableType,
-        *_unused: RenderableType,
-    ) -> None:
-        """Store a depleted row; compatibility cells are intentionally ignored."""
-        self.rows.append((label, percent, reset))
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        reset_width = max(
-            0,
-            options.max_width - self._LABEL_WIDTH - self._PERCENT_WIDTH - 2 * self._GUTTER_WIDTH,
-        )
-        table = Table.grid(padding=(0, self._GUTTER_WIDTH), expand=False)
-        table.add_column(width=self._LABEL_WIDTH, no_wrap=True, overflow="ellipsis")
-        table.add_column(width=self._PERCENT_WIDTH, no_wrap=True, overflow="ellipsis")
-        table.add_column(width=reset_width, no_wrap=True, overflow="ellipsis")
-        for row in self.rows:
-            table.add_row(*row)
-        yield table
-
-
-class GenericProviderBody:
-    """Compact key/value rows for providers without usage windows."""
-
-    _LABEL_WIDTH = 12
-    _GUTTER_WIDTH = 1
-
-    def __init__(self) -> None:
-        self.rows: list[tuple[RenderableType, RenderableType]] = []
-
-    def add_row(
-        self,
-        label: RenderableType,
-        value: RenderableType,
-        *_unused: RenderableType,
-    ) -> None:
-        """Store a key/value row; generic cards intentionally have no bar cells."""
-        self.rows.append((label, value))
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        label_width = min(self._LABEL_WIDTH, max(0, options.max_width - self._GUTTER_WIDTH - 1))
-        value_width = max(0, options.max_width - label_width - self._GUTTER_WIDTH)
-        table = Table.grid(padding=(0, self._GUTTER_WIDTH), expand=False)
-        table.add_column(width=label_width, no_wrap=True, overflow="ellipsis")
-        table.add_column(width=value_width, no_wrap=True, overflow="ellipsis")
-        for row in self.rows:
-            table.add_row(*row)
-        yield table
 
 
 # ---------------------------------------------------------------------------
 # Panel builders
 # ---------------------------------------------------------------------------
-
-
-def build_provider_panel(
-    snapshot: ProviderSnapshot,
-    now: datetime,
-    *,
-    auth_fix_key: str | None = None,
-) -> Panel:
-    """Build a Rich Panel for a single provider snapshot."""
-    base_name = snapshot.name.removesuffix(" [HTTP]")
-    accent = ACCENT_STYLES.get(base_name, "text.cyan")
-    warning_ids = warning_window_ids(snapshot, now) if snapshot.ok else ()
-    display_name = DISPLAY_TITLES.get(base_name, snapshot.name)
-    title_text = f"[bold {accent}]{display_name}[/]"
-    if warning_ids:
-        title_text += " [bold text.red][!][/]"
-
-    # Surface cached/offline status in the panel title
-    if snapshot.ok and snapshot.cached_since:
-        age_sec = max(0, int((now - snapshot.cached_since).total_seconds()))
-        if age_sec < 60:
-            age_str = "<1m"
-        elif age_sec < 3600:
-            age_str = f"{age_sec // 60}m"
-        else:
-            age_str = f"{age_sec // 3600}h"
-        error = (snapshot.error or "").lower()
-        if is_antigravity_auth_retry(snapshot.error):
-            # Reached only via the snapshot-reader path, where `carried_failure`
-            # now promotes a graced entry to ok/cached so its retained values
-            # render.  Without this branch the promotion would silently
-            # downgrade the label to a generic "offline", trading the panel's
-            # lost numbers for a lost reason.  Parallels the Claude rate-limit
-            # form directly below it.
-            title_text += f" [text.yellow](retrying; cached {age_str})[/]"
-        elif base_name == "Claude" and (
-            "http 429" in error or "rate limited" in error or "rate-limit" in error
-        ):
-            title_text += f" [text.yellow](rate limited; cached {age_str})[/]"
-        else:
-            title_text += f" [text.yellow](offline {age_str})[/]"
-
-    if not snapshot.ok:
-        if is_antigravity_auth_retry(snapshot.error):
-            body = Text.from_markup("[text.yellow]retrying[/] [text.muted]— values may be stale[/]")
-            return Panel(
-                body,
-                title=title_text,
-                border_style="text.yellow",
-                padding=(0, 1),
-            )
-        # Stale data — distinct from hard errors (yellow, not red)
-        if snapshot.error and snapshot.error.startswith("stale"):
-            body = Text.from_markup(f"[text.yellow]{snapshot.error}[/]")
-            return Panel(
-                body,
-                title=title_text,
-                border_style="text.yellow",
-                padding=(0, 1),
-            )
-        if auth_fix_key is not None:
-            body = Text.from_markup(
-                f"[text.red]auth error[/] [text.muted]— press [/]"
-                f"[text.cyan]\\[{auth_fix_key}][/]"
-                f"[text.muted] to fix[/]"
-            )
-        else:
-            error_msg = _truncate(snapshot.error or "unknown error", 60)
-            body = Text.from_markup(f"[text.red]error:[/] [text.muted]{error_msg}[/]")
-        return Panel(
-            body,
-            title=title_text,
-            border_style="text.red",
-            padding=(0, 1),
-        )
-
-    assert snapshot.data is not None
-    cached_badge = (
-        _cached_badge_text(snapshot, now) if "cached" in snapshot.source.lower() else None
-    )
-
-    spec = PROVIDER_RENDER_SPECS.get(base_name)
-
-    if _provider_is_empty(snapshot, now):
-        body = DepletedProviderBody()
-        _add_empty_view(body, snapshot, now)
-    elif base_name == "Copilot":
-        body = ResponsiveProviderBody()
-        _add_copilot_rows(body, snapshot.data, now)
-    elif spec is None and base_name not in {MISTRAL_NAME, *MISTRAL_ENTRY_NAMES}:
-        # Generic status cards have no usage bar. Their two-column layout is
-        # intentionally separate from the normal usage-row allocator.
-        body = GenericProviderBody()
-        _add_generic_rows(body, snapshot.data, snapshot.source)
-    else:
-        body = ResponsiveProviderBody()
-        if base_name == MISTRAL_NAME:
-            _add_mistral_rows(body, snapshot.data, now)
-        elif base_name in MISTRAL_ENTRY_NAMES:
-            _add_vibe_rows(body, snapshot.data, now)
-        elif base_name == "Antigravity":
-            _add_antigravity_rows(body, snapshot.data, now, spec.windows)
-        elif spec:
-            _add_usage_rows(body, snapshot.data, now, spec.windows)
-
-    if credit_entry := _provider_credit_entry(base_name, snapshot.data):
-        label, value = credit_entry
-        body = Group(
-            body,
-            Text.assemble(
-                (label, "text.muted"),
-                ("  ", ""),
-                (value, "text.ink"),
-            ),
-        )
-
-    panel_kwargs: dict[str, object] = {
-        "title": title_text,
-        "border_style": "text.yellow" if snapshot.cached_since else accent,
-        "subtitle_align": "left",
-        "padding": (0, 1),
-    }
-    # Cached status is shown in the title; subtitle badge is redundant
-    if cached_badge and not snapshot.cached_since:
-        panel_kwargs["subtitle"] = f"[{accent}]{cached_badge}[/]"
-
-    return Panel(body, **panel_kwargs)
 
 
 def _pace_style(pace: str) -> str:
@@ -1060,7 +761,7 @@ def _pace_style(pace: str) -> str:
 
 
 def _add_usage_rows(
-    table: Table,
+    collector: RowCollector,
     data: dict[str, object],
     now: datetime,
     windows: tuple[WindowRenderSpec, ...],
@@ -1076,7 +777,7 @@ def _add_usage_rows(
         style = _style_for_signal(percent, pace_value)
         reset_display = _format_reset_display(reset_str, now)
         pace = _pace_label(percent, reset_str, now, window.window_hours)
-        table.add_row(
+        collector.add_row(
             Text(window.session_label, style="text.muted"),
             Text(_format_percent_value(percent), style=style),
             PercentageBar(
@@ -1085,7 +786,7 @@ def _add_usage_rows(
                 _expected_session_remaining(percent, reset_str, now, window.window_hours),
             ),
             Text(reset_display, style="text.cyan"),
-            PaceLabel(pace),
+            Text(pace, style=_pace_style(pace)),
         )
 
 
@@ -1167,53 +868,50 @@ def _antigravity_cg_data(data: dict[str, object]) -> dict[str, object]:
 
 
 def _add_antigravity_rows(
-    table: Table,
+    collector: RowCollector,
     data: dict[str, object],
     now: datetime,
     gemini_windows: tuple[WindowRenderSpec, ...],
 ) -> None:
     """Add baseline Gemini rows followed by active C+G quota rows."""
-    _add_usage_rows(table, data, now, gemini_windows)
-    _add_usage_rows(table, _antigravity_cg_data(data), now, ANTIGRAVITY_CG_WINDOWS)
+    _add_usage_rows(collector, data, now, gemini_windows)
+    _add_usage_rows(collector, _antigravity_cg_data(data), now, ANTIGRAVITY_CG_WINDOWS)
 
 
-def _add_empty_view(table: Table, snapshot: ProviderSnapshot, now: datetime) -> None:
-    """All rows show depleted format — provider has no usable capacity.
+def _add_empty_view(collector: RowCollector, snapshot: ProviderSnapshot, now: datetime) -> None:
+    """Add exhausted-provider rows in the normal list columns.
 
     Depleted windows show their own reset. Non-depleted windows (still blocked
     because another window in the same quota pool is at 0%) show that pool's
-    blocking reset. Antigravity has two independent pools (native Gemini,
-    third-party C+G) that can each be blocked via a different window, so the
-    blocking reset is computed per pool rather than once globally — otherwise
-    a capacity-remaining row could be stamped with the other pool's reset, a
-    time that doesn't actually free up that row's own pool.
+    blocking reset and a ``blocked`` pace label. Antigravity has two
+    independent pools (native Gemini, third-party C+G) that can each be blocked
+    via a different window, so the blocking reset is computed per pool rather
+    than once globally.
     """
     data = snapshot.data
     assert data is not None
     name = snapshot.name.removesuffix(" [HTTP]")
-    _e = Text("")
 
-    def _row(label: str, reset_str: str | None, is_na: bool = False) -> None:
+    def _row(label: str, reset_str: str | None, pace_label: str, *, is_na: bool = False) -> None:
         if is_na:
-            table.add_row(
+            collector.add_row(
                 Text(label, style="text.muted"),
                 Text("n/a", style="text.muted"),
-                _e,
-                _e,
-                _e,
+                PercentageBar(0.0, "bar.red"),
+                Text(""),
+                Text(""),
             )
-        else:
-            reset_display = _format_reset_display(reset_str, now)
-            table.add_row(
-                Text(label, style="text.muted"),
-                Text("0%", style="bar.red"),
-                Text(f"until {reset_display}", style="text.red"),
-                _e,
-                _e,
-            )
+            return
+        collector.add_row(
+            Text(label, style="text.muted"),
+            Text(f"{_percent_str(0.0)}%", style="bar.red"),
+            PercentageBar(0.0, "bar.red"),
+            Text(_format_reset_display(reset_str, now), style="text.red"),
+            Text(pace_label, style="text.red"),
+        )
 
     def _pool_blocking_reset(pool_windows: tuple[WindowRenderSpec, ...]) -> str | None:
-        """Reset of the first depleted window in this pool — what blocks it."""
+        """Reset of the first depleted window in this pool -- what blocks it."""
         for window in pool_windows:
             if _is_empty_window(data.get(window.percent_key)):
                 raw = data.get(window.reset_key)
@@ -1222,9 +920,6 @@ def _add_empty_view(table: Table, snapshot: ProviderSnapshot, now: datetime) -> 
 
     spec = PROVIDER_RENDER_SPECS.get(name)
     if spec:
-        # C+G rows use the same depleted presentation when every usable quota
-        # is exhausted, while malformed/absent C+G values remain omitted
-        # rather than producing phantom rows.
         if name == "Antigravity":
             pools: tuple[tuple[WindowRenderSpec, ...], ...] = (spec.windows, ANTIGRAVITY_CG_WINDOWS)
         else:
@@ -1243,27 +938,27 @@ def _add_empty_view(table: Table, snapshot: ProviderSnapshot, now: datetime) -> 
             if name == "Antigravity" and not percent_is_valid(percent):
                 continue
             if percent is None:
-                _row(window.session_label, None, is_na=True)
+                _row(window.session_label, None, "", is_na=True)
             elif _is_empty_window(percent):
                 raw = data.get(window.reset_key)
-                _row(window.session_label, None if raw is None else str(raw))
+                _row(window.session_label, None if raw is None else str(raw), "empty")
             else:
                 # Window has remaining capacity but its pool is blocked;
                 # show that pool's blocking reset so the user knows when
                 # they can work again.
-                _row(window.session_label, blocking_reset_by_key[window.percent_key])
+                _row(window.session_label, blocking_reset_by_key[window.percent_key], "blocked")
     elif name in MISTRAL_ENTRY_NAMES:
         reset_value = data.get("reset_at")
-        _row("mo", str(reset_value) if isinstance(reset_value, str) else None)
+        _row("mo", str(reset_value) if isinstance(reset_value, str) else None, "empty")
     elif name == MISTRAL_NAME:
         for _, prefix, label in MISTRAL_BARS:
             if not isinstance(data.get(f"{prefix}usage_percent"), (int, float)):
                 continue
             reset_value = data.get(f"{prefix}reset_at")
-            _row(label, str(reset_value) if isinstance(reset_value, str) else None)
+            _row(label, str(reset_value) if isinstance(reset_value, str) else None, "empty")
 
 
-def _add_copilot_rows(table: Table, data: dict[str, object], now: datetime) -> None:
+def _add_copilot_rows(collector: RowCollector, data: dict[str, object], now: datetime) -> None:
     """Add Copilot-specific monthly metric rows."""
     remaining = data.get("premium_percent_left")
     percent_left = float(remaining) if isinstance(remaining, (int, float)) else None
@@ -1282,7 +977,7 @@ def _add_copilot_rows(table: Table, data: dict[str, object], now: datetime) -> N
     )
     value_text = _format_percent_value(percent_left)
     reset_display = _format_reset_display(None if reset_value is None else str(reset_value), now)
-    table.add_row(
+    collector.add_row(
         Text("mo", style="text.muted"),
         Text(value_text, style=style),
         PercentageBar(
@@ -1291,24 +986,24 @@ def _add_copilot_rows(table: Table, data: dict[str, object], now: datetime) -> N
             _expected_billing_remaining(percent_left, start.isoformat(), end.isoformat(), utc_now),
         ),
         Text(reset_display, style="text.cyan"),
-        PaceLabel(pace_text),
+        Text(pace_text, style=_pace_style(pace_text)),
     )
 
 
-def _add_vibe_rows(table: Table, data: dict[str, object], now: datetime) -> None:
+def _add_vibe_rows(collector: RowCollector, data: dict[str, object], now: datetime) -> None:
     """Add Mistral Vibe monthly usage rows."""
-    _add_mistral_bar(table, "mo", data, "", now)
+    _add_mistral_bar(collector, "mo", data, "", now)
 
 
-def _add_mistral_rows(table: Table, data: dict[str, object], now: datetime) -> None:
+def _add_mistral_rows(collector: RowCollector, data: dict[str, object], now: datetime) -> None:
     """Add one monthly bar per Mistral allowance present in the merged card."""
     for _, prefix, label in MISTRAL_BARS:
         if isinstance(data.get(f"{prefix}usage_percent"), (int, float)):
-            _add_mistral_bar(table, label, data, prefix, now)
+            _add_mistral_bar(collector, label, data, prefix, now)
 
 
 def _add_mistral_bar(
-    table: Table, label: str, data: dict[str, object], prefix: str, now: datetime
+    collector: RowCollector, label: str, data: dict[str, object], prefix: str, now: datetime
 ) -> None:
     """Add one calendar-month allowance bar (percent used is inverted to percent left)."""
     usage_percent = data.get(f"{prefix}usage_percent")
@@ -1328,7 +1023,7 @@ def _add_mistral_bar(
         percent_left, _billing_cycle_pace_value(percent_left, cycle_start, cycle_end, now)
     )
     pace_text = _billing_cycle_pace_label(percent_left, cycle_start, cycle_end, now)
-    table.add_row(
+    collector.add_row(
         Text(label, style="text.muted"),
         Text(value_text, style=style),
         PercentageBar(
@@ -1337,21 +1032,23 @@ def _add_mistral_bar(
             _expected_billing_remaining(percent_left, cycle_start, cycle_end, now),
         ),
         Text(reset_display, style="text.cyan"),
-        PaceLabel(pace_text),
+        Text(pace_text, style=_pace_style(pace_text)),
     )
 
 
-def _add_generic_rows(table: Table, data: dict[str, object], source: str) -> None:
+def _add_generic_rows(collector: RowCollector, data: dict[str, object], source: str) -> None:
     """Add generic key-value rows for unknown providers."""
     _e = Text("")
-    table.add_row(Text("status", style="text.muted"), Text("ok", style="text.ink"), _e, _e, _e)
-    table.add_row(Text("source", style="text.muted"), Text(source, style="text.ink"), _e, _e, _e)
+    collector.add_row(Text("status", style="text.muted"), Text("ok", style="text.ink"), _e, _e, _e)
+    collector.add_row(
+        Text("source", style="text.muted"), Text(source, style="text.ink"), _e, _e, _e
+    )
     count = 0
     for key, value in sorted(data.items()):
         if key == "raw_text":
             continue
         label = key.replace("_", " ")[:12]
-        table.add_row(
+        collector.add_row(
             Text(label, style="text.muted"),
             Text(_plain(value), style="text.ink"),
             _e,
@@ -1366,239 +1063,6 @@ def _add_generic_rows(table: Table, data: dict[str, object], source: str) -> Non
 # ---------------------------------------------------------------------------
 # Dashboard composition
 # ---------------------------------------------------------------------------
-
-
-class PackedProviderCards:
-    """Pack fixed-width provider cards into the shorter of two vertical stacks."""
-
-    # Keep two columns until they can no longer show a full text-only row, so a
-    # narrowing terminal shrinks each card's usage bar to nothing (see
-    # ResponsiveProviderBody) *before* the layout gives up and stacks the cards
-    # into one wide column. Dropping to one column early would re-widen every
-    # card and balloon the bars back — stretching the dashboard taller instead
-    # of more compact. The floor is the width where two bar-less cards still fit:
-    # a card needs LABEL(4)+PERCENT(4)+RESET(12)+PACE(12) + 3 gutters + 2 border
-    # + 2 padding = 39 cols, so two of them plus the 1-col grid gutter = 79.
-    _TWO_COLUMN_MIN_WIDTH = 79
-    _GUTTER_WIDTH = 1
-
-    def __init__(self, panels: list[Panel]) -> None:
-        self.panels = panels
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        """Render cards at a fixed width so stack heights are comparable."""
-        if options.max_width < self._TWO_COLUMN_MIN_WIDTH:
-            # Yield each card directly: unlike a two-column line, there is no
-            # vacant cell to render in the one-column fallback.
-            yield from self.panels
-            return
-
-        card_width = (options.max_width - self._GUTTER_WIDTH) // 2
-        trailing_width = options.max_width - (2 * card_width + self._GUTTER_WIDTH)
-        card_options = options.update_width(card_width)
-        left_stack: list[list[Segment]] = []
-        right_stack: list[list[Segment]] = []
-        left_height = 0
-        right_height = 0
-
-        for panel in self.panels:
-            # Measuring and rendering use the same fixed options. This keeps
-            # wrapping-dependent panel heights faithful to the final layout.
-            lines = console.render_lines(panel, card_options, pad=True)
-            if left_height <= right_height:
-                left_stack.extend(lines)
-                left_height += len(lines)
-            else:
-                right_stack.extend(lines)
-                right_height += len(lines)
-
-        blank_line: list[Segment] = []
-        for line_number in range(max(left_height, right_height)):
-            left_line = left_stack[line_number] if line_number < left_height else blank_line
-            right_line = right_stack[line_number] if line_number < right_height else blank_line
-            yield from Segment.adjust_line_length(left_line, card_width)
-            yield Segment(" " * self._GUTTER_WIDTH)
-            yield from Segment.adjust_line_length(right_line, card_width)
-            if trailing_width:
-                yield Segment(" " * trailing_width)
-            yield Segment.line()
-
-
-def _pool_is_present(pool_windows: tuple[WindowRenderSpec, ...], data: dict[str, object]) -> bool:
-    """Return whether this pool has at least one tracked (valid) window.
-
-    Antigravity's third-party (C+G) pool is entirely absent -- both percents
-    ``None`` -- for accounts the API doesn't track it for, even while the
-    probe otherwise succeeds. `_provider_is_empty` reacts to that: with one
-    pool fully absent, the "both pools independently blocked" AND can never
-    fire (an absent pool's blocked flag is permanently False), so exhaustion
-    falls back to its other rule -- every *available* window depleted -- which
-    has different unblock semantics than the normal two-pool case.
-    """
-    return any(percent_is_valid(data.get(window.percent_key)) for window in pool_windows)
-
-
-def _pool_free_reset(
-    pool_windows: tuple[WindowRenderSpec, ...], data: dict[str, object], now: datetime
-) -> str | None:
-    """Reset string for when this pool stops blocking, or None if unknown.
-
-    A pool stays blocked until every one of its currently-depleted windows has
-    reset, so this is the latest (max) reset among them, not just the first
-    depleted window found. If any depleted window's reset is missing, the
-    pool's true clear time can't be determined — reporting another window's
-    reset could understate how long the pool stays blocked, so this reports
-    unknown (None) rather than guessing.
-    """
-    depleted_raw: list[str] = []
-    for window in pool_windows:
-        if not _is_empty_window(data.get(window.percent_key)):
-            continue
-        raw = data.get(window.reset_key)
-        if raw is None:
-            return None
-        depleted_raw.append(str(raw))
-    if not depleted_raw:
-        return None
-    far_future = datetime.max.replace(tzinfo=now.tzinfo)
-    return max(depleted_raw, key=lambda raw: _parse_reset_target(raw, now) or far_future)
-
-
-def _extract_depleted_reset_str(snapshot: ProviderSnapshot, now: datetime) -> str | None:
-    """Extract reset timestamp for any depleted provider.
-
-    A provider with independent quota pools (Antigravity's native + third-party)
-    becomes usable again as soon as any one currently-blocking pool clears, so
-    this picks the soonest (min) reset among the blocking pools rather than the
-    first depleted window found.
-    """
-    data = snapshot.data or {}
-    name = snapshot.name.removesuffix(" [HTTP]")
-    spec = PROVIDER_RENDER_SPECS.get(name)
-    if spec:
-        far_future = datetime.max.replace(tzinfo=now.tzinfo)
-        if name == "Antigravity":
-            native, third_party = spec.windows, ANTIGRAVITY_CG_WINDOWS
-            if _pool_is_present(native, data) and _pool_is_present(third_party, data):
-                pool_resets = [
-                    reset
-                    for pool in (native, third_party)
-                    if (reset := _pool_free_reset(pool, data, now)) is not None
-                ]
-                if pool_resets:
-                    return min(
-                        pool_resets, key=lambda raw: _parse_reset_target(raw, now) or far_future
-                    )
-            else:
-                # One whole pool is absent (see `_pool_is_present`), so
-                # `_provider_is_empty` isn't held exhausted by the two-pool AND --
-                # it falls back to "every available window is depleted", which
-                # un-exhausts the instant any single depleted window recovers.
-                # That's a flat soonest (min) across all currently-depleted
-                # windows, not a per-pool latest-then-soonest.
-                depleted_raw = [
-                    str(data[window.reset_key])
-                    for window in (*native, *third_party)
-                    if _is_empty_window(data.get(window.percent_key))
-                    and data.get(window.reset_key) is not None
-                ]
-                if depleted_raw:
-                    return min(
-                        depleted_raw, key=lambda raw: _parse_reset_target(raw, now) or far_future
-                    )
-        elif name == "Codex":
-            # 5h/1w are tranches of one quota, and *either* window at 0%
-            # blocks the whole provider (OR, not AND -- see
-            # `_provider_is_empty`). Unlike Antigravity's fallback (an AND of
-            # depleted windows, which un-blocks at the first/soonest recovery),
-            # an OR only clears once every currently-depleted window has reset
-            # -- the latest (max), same as `_pool_free_reset`.
-            depleted_raw = [
-                str(data[window.reset_key])
-                for window in spec.windows
-                if _is_empty_window(data.get(window.percent_key))
-                and data.get(window.reset_key) is not None
-            ]
-            if depleted_raw:
-                return max(
-                    depleted_raw, key=lambda raw: _parse_reset_target(raw, now) or far_future
-                )
-        else:
-            # A display-only window (Claude Fable) never blocks the provider,
-            # so it must not push the provider's free-again time later.
-            routed = tuple(window for window in spec.windows if not window.display_only)
-            reset = _pool_free_reset(routed, data, now)
-            if reset is not None:
-                return reset
-    for key in (
-        "premium_reset",
-        "reset_at",
-        "api_reset_at",
-        "vibe_reset_at",
-        "weekly_reset_at",
-        "session_reset_at",
-        "five_hour_reset_at",
-    ):
-        val = data.get(key)
-        if val is not None:
-            return str(val)
-    return None
-
-
-def build_micro_depleted_panel(
-    snapshot: ProviderSnapshot,
-    now: datetime,
-    width: int = 21,
-) -> Panel:
-    """Build a quarter-width micro Panel (centered text) for any depleted provider."""
-    name = snapshot.name.removesuffix(" [HTTP]")
-    reset_str = _extract_depleted_reset_str(snapshot, now)
-    reset_disp = _format_reset_display(reset_str, now)
-    body = Text(f"0% until {reset_disp}", style="text.red", justify="center")
-    title = Text(f"{name} [!]", style="text.red")
-    return Panel(
-        body,
-        title=title,
-        border_style="text.red",
-        width=width,
-        subtitle_align="left",
-        padding=(0, 0),
-    )
-
-
-class DynamicMicroDepletedPair:
-    """Two depleted micro panels side-by-side dynamically filling column width."""
-
-    def __init__(self, snap1: ProviderSnapshot, snap2: ProviderSnapshot, now: datetime) -> None:
-        self.snap1 = snap1
-        self.snap2 = snap2
-        self.now = now
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        w1 = options.max_width // 2
-        w2 = options.max_width - 1 - w1
-        p1 = build_micro_depleted_panel(self.snap1, self.now, width=w1)
-        p2 = build_micro_depleted_panel(self.snap2, self.now, width=w2)
-        grid = Table.grid(padding=(0, 1))
-        grid.add_row(p1, p2)
-        yield from console.render(grid, options)
-
-
-class DynamicMicroDepletedSingle:
-    """One depleted micro panel dynamically filling column width.
-
-    Used for a trailing unpaired exhausted provider so it matches the same
-    condensed micro-card treatment as paired exhausted providers, instead of
-    falling back to the taller full provider panel.
-    """
-
-    def __init__(self, snapshot: ProviderSnapshot, now: datetime) -> None:
-        self.snapshot = snapshot
-        self.now = now
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        panel = build_micro_depleted_panel(self.snapshot, self.now, width=options.max_width)
-        yield from console.render(panel, options)
 
 
 def merge_mistral_snapshots(snapshots: list[ProviderSnapshot]) -> list[ProviderSnapshot]:
@@ -1643,99 +1107,6 @@ def merge_mistral_snapshots(snapshots: list[ProviderSnapshot]) -> list[ProviderS
             continue
         out.append(snap)
     return out
-
-
-def build_dashboard(
-    snapshots: list[ProviderSnapshot],
-    updated_at: datetime,
-    next_refresh_seconds: int,
-    *,
-    updating: bool = False,
-    update_elapsed: float = 0.0,
-    fix_actions: dict[str, tuple[str, str, str]] | None = None,
-    sort_option: str = "input",
-) -> Group:
-    """Build the full dashboard as a Rich Group."""
-    now = updated_at
-    snapshots = merge_mistral_snapshots(snapshots)
-
-    # Header
-    refresh_value = f"{update_elapsed:0.1f}s" if updating else f"{next_refresh_seconds}s"
-    header = Text.assemble(
-        ("Gradus", "bold text.cyan"),
-        ("  |  ", "text.muted"),
-        ("Last Updated: ", "text.muted"),
-        (updated_at.strftime("%b %d %H:%M:%S"), "text.yellow"),
-        ("  |  ", "text.muted"),
-        ("↻ ", "text.muted"),
-        (refresh_value, "text.cyan"),
-    )
-
-    # Build panels — active providers first; pairs of exhausted providers are grouped
-    # into side-by-side micro cards (ratio Copilot:Vibe = 1:1) at the bottom.
-    active_snaps = [s for s in snapshots if not _provider_is_empty(s, now)]
-    exhausted_snaps = [s for s in snapshots if _provider_is_empty(s, now)]
-
-    active_ordered = _sort_provider_partition(active_snaps, now, sort_option)
-    exhausted_ordered = _sort_provider_partition(exhausted_snaps, now, sort_option)
-
-    fix_key_by_name: dict[str, str] = {}
-    if fix_actions:
-        for key, (name, _, _) in fix_actions.items():
-            fix_key_by_name[name] = key
-        fix_key_by_name[MISTRAL_NAME] = fix_key_by_name.get("Vibe") or fix_key_by_name.get(
-            "Vibe Code", ""
-        )
-        if not fix_key_by_name[MISTRAL_NAME]:
-            del fix_key_by_name[MISTRAL_NAME]
-
-    active_panels = [
-        build_provider_panel(snap, now, auth_fix_key=fix_key_by_name.get(snap.name))
-        for snap in active_ordered
-    ]
-
-    all_panels: list[RenderableType] = list(active_panels)
-    if len(exhausted_ordered) >= 2:
-        for i in range(0, len(exhausted_ordered), 2):
-            pair = exhausted_ordered[i : i + 2]
-            if len(pair) == 2:
-                all_panels.append(DynamicMicroDepletedPair(pair[0], pair[1], now))
-            else:
-                all_panels.append(DynamicMicroDepletedSingle(pair[0], now))
-    elif len(exhausted_ordered) == 1:
-        all_panels.append(DynamicMicroDepletedSingle(exhausted_ordered[0], now))
-
-    ordered_snapshots = active_ordered + exhausted_ordered
-
-    # Layout: cards pack into the shorter stack at safe two-column widths.
-    if len(all_panels) > 1:
-        body: RenderableType = _ResponsiveDashboardBody(
-            all_panels, _build_compact_lines(ordered_snapshots, now)
-        )
-    elif all_panels:
-        body = _ResponsiveDashboardBody(all_panels, _build_compact_lines(ordered_snapshots, now))
-    else:
-        body = Text("No providers configured.", style="text.muted")
-
-    footer_parts: list[str | tuple[str, str]] = [
-        ("[q]", "cyan"),
-        " quit  ",
-        ("[r]", "cyan"),
-        " refresh",
-        "  ",
-        ("[t]", "cyan"),
-        " history",
-        "  ",
-        ("[s]", "cyan"),
-        f" sort: {TUI_SORT_LABELS.get(sort_option, TUI_SORT_LABELS['name'])}",
-    ]
-    if fix_actions:
-        for key in sorted(fix_actions):
-            name = fix_actions[key][0]
-            footer_parts.extend(["  ", (f"[{key}]", "cyan"), f" fix {name}"])
-    footer = Text.assemble(*footer_parts)
-
-    return Group(header, Text(""), body, Text(""), footer)
 
 
 TUI_SORT_LABELS = {
@@ -1787,236 +1158,63 @@ def _sort_provider_partition(
     return sorted(snapshots, key=lambda snapshot: snapshot.name)
 
 
-# ---------------------------------------------------------------------------
-# Responsive dashboard body — picks compact or panel layout at render time
-# ---------------------------------------------------------------------------
-
-# Below this width the dashboard switches from 2-column panels to compact single lines.
-# Must match PackedProviderCards._TWO_COLUMN_MIN_WIDTH so the 1-column panel fallback
-# is never used — below this point, compact mode takes over.
-_COMPACT_THRESHOLD = PackedProviderCards._TWO_COLUMN_MIN_WIDTH
+TUI_SORT_LABELS = {
+    "urgent": "Most urgent",
+    "reset": "Reset soonest",
+    "name": "Name A-Z",
+}
 
 
-class _ResponsiveDashboardBody:
-    """At render time picks compact or full panel layout based on available width."""
+def _sort_provider_partition(
+    snapshots: list[ProviderSnapshot], now: datetime, sort_option: str
+) -> list[ProviderSnapshot]:
+    """Sort one active/exhausted partition using the app-equivalent modes."""
 
-    def __init__(
-        self,
-        panels: list[RenderableType],
-        compact_lines: list[RenderableType],
-    ) -> None:
-        self._panels = panels
-        self._compact = compact_lines
-
-    def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
-        if options.max_width < _COMPACT_THRESHOLD:
-            if self._compact:
-                yield from console.render(Group(*self._compact), options)
-            else:
-                yield from console.render(
-                    Text("No providers configured.", style="text.muted"), options
-                )
-        elif len(self._panels) > 1:
-            yield from console.render(PackedProviderCards(self._panels), options)
-        elif self._panels:
-            yield from console.render(self._panels[0], options)
-        else:
-            yield from console.render(Text("No providers configured.", style="text.muted"), options)
-
-
-def _build_compact_lines(snapshots: list[ProviderSnapshot], now: datetime) -> list[RenderableType]:
-    """Build compact single/double-line renderables for active providers.
-
-    Each provider gets one line per pair of windows::
-
-        Antigravity  5h:100%↑    1w:74%↑
-                      cg5:100%=   cg1w:42%=
-        Claude       5h:44%↑     1w:43%=
-        Codex        1w:76%↑
-
-    The provider name column and each window pair column are aligned.
-    """
-    active_snaps = [s for s in snapshots if not _provider_is_empty(s, now)]
-    if not active_snaps:
-        return []
-
-    # First pass: collect window parts and compute column widths.
-    all_parts: list[tuple[str, str, list[tuple[str, str]]]] = []  # (name, accent, [(text, style)])
-    name_width = 0
-    col_widths = [0, 0]
-
-    for snap in active_snaps:
-        name = snap.name.removesuffix(" [HTTP]")
-        accent = ACCENT_STYLES.get(name, "text.cyan")
-        parts = _compact_window_parts(snap, now)
-        all_parts.append((name, accent, parts))
-        name_width = max(name_width, len(name))
-        for i, (text, _) in enumerate(parts):
-            col_widths[i % 2] = max(col_widths[i % 2], len(text))
-
-    # Build rows: one Text per row (no Rich Table — simpler with Group).
-    rows: list[RenderableType] = []
-    for name, accent, parts in all_parts:
-        name_style = f"bold {accent}"
-        for pair_idx in range(0, max(1, len(parts)), 2):
-            if pair_idx == 0:
-                prefix = f"{name:<{name_width}}  "
-                prefix_style = name_style
-            else:
-                prefix = " " * (name_width + 2)
-                prefix_style = ""
-
-            cols: list[tuple[str, str]] = [(prefix, prefix_style)]
-            for offset in range(2):
-                idx = pair_idx + offset
-                if idx < len(parts):
-                    text, style = parts[idx]
-                    padded = f"{text:<{col_widths[offset]}}  "
-                    cols.append((padded, style))
-                else:
-                    cols.append((" " * col_widths[offset] + "  ", ""))
-            rows.append(Text.assemble(*cols) if cols else Text(""))
-
-        # Blank line between providers (but not after the last).
-        if parts and all_parts[-1][0] != name:
-            rows.append(Text(""))
-
-    # Strip trailing blank line.
-    while rows and rows[-1].plain.strip() == "":
-        rows.pop()
-
-    return rows
-
-
-def _compact_window_parts(snapshot: ProviderSnapshot, now: datetime) -> list[tuple[str, str]]:
-    """Return [(window_text, style), ...] for each window of a provider.
-
-    Window text is e.g. ``5h:68%↑41%``.  Style is a theme style name based
-    on the pace direction (text.green / text.red / text.yellow / text.muted).
-    """
-    name = snapshot.name.removesuffix(" [HTTP]")
-
-    if not snapshot.ok or not snapshot.data:
-        return []
-
-    def _pace_style(part: str) -> str:
-        if "↓" in part:
-            return "text.red"
-        if "↑" in part:
-            return "text.green"
-        if "=" in part:
-            return "text.yellow"
-        return "text.muted"
-
-    spec = PROVIDER_RENDER_SPECS.get(name)
-
-    # --- Vibe (percent-used → percent-remaining, billing-cycle pace) ---
-    if spec is None and name in MISTRAL_ENTRY_NAMES:
-        data = snapshot.data
-        usage = data.get("usage_percent")
-        if not isinstance(usage, (int, float)):
+    def percent_values(snapshot: ProviderSnapshot) -> list[float]:
+        if not snapshot.data:
             return []
-        pct_left = max(0.0, 100.0 - float(usage))
-        start_iso = data.get("start_date")
-        end_iso = data.get("end_date")
-        pace = _billing_cycle_pace_label(
-            pct_left,
-            str(start_iso) if isinstance(start_iso, str) else None,
-            str(end_iso) if isinstance(end_iso, str) else None,
-            now,
+        return [
+            float(value)
+            for key, value in snapshot.data.items()
+            if key.endswith("percent_left") and percent_is_valid(value)
+        ]
+
+    def reset_target(snapshot: ProviderSnapshot) -> float:
+        targets: list[float] = []
+        for key, value in (snapshot.data or {}).items():
+            if not key.endswith("reset") or not isinstance(value, str):
+                continue
+            target = _parse_reset_target(value, now)
+            if target is not None:
+                if target.tzinfo is None:
+                    target = target.replace(tzinfo=now.tzinfo)
+                targets.append(target.timestamp())
+        return min(targets) if targets else math.inf
+
+    if sort_option == "urgent":
+        return sorted(
+            snapshots,
+            key=lambda snapshot: (
+                0 if not snapshot.ok else 1 if warning_window_ids(snapshot, now) else 2,
+                min(percent_values(snapshot), default=math.inf),
+                snapshot.name,
+            ),
         )
-        part = f"mo:{_percent_str(pct_left)}% {_compact_pace(pace)}"
-        return [(part, _pace_style(part))]
-
-    # --- Mistral (merged card: one part per allowance) ---
-    if spec is None and name == MISTRAL_NAME:
-        mistral_parts: list[tuple[str, str]] = []
-        for _, prefix, label in MISTRAL_BARS:
-            usage = snapshot.data.get(f"{prefix}usage_percent")
-            if not isinstance(usage, (int, float)):
-                continue
-            pct_left = max(0.0, 100.0 - float(usage))
-            start_iso = snapshot.data.get(f"{prefix}start_date")
-            end_iso = snapshot.data.get(f"{prefix}end_date")
-            pace = _billing_cycle_pace_label(
-                pct_left,
-                str(start_iso) if isinstance(start_iso, str) else None,
-                str(end_iso) if isinstance(end_iso, str) else None,
-                now,
-            )
-            part = f"{label.lower()}:{_percent_str(pct_left)}% {_compact_pace(pace)}"
-            mistral_parts.append((part, _pace_style(part)))
-        return mistral_parts
-
-    # --- Unknown provider ---
-    if spec is None:
-        return []
-
-    # --- Standard window-based provider ---
-    parts: list[tuple[str, str]] = []
-    for window in spec.windows:
-        percent = snapshot.data.get(window.percent_key)
-        if window.omit_when_empty and percent is None:
-            continue
-        if percent is None:
-            continue
-        pct = _percent_str(percent)
-        reset = snapshot.data.get(window.reset_key)
-        reset_str = None if reset is None else str(reset)
-        pace = _pace_label(percent, reset_str, now, window.window_hours)
-        part = f"{window.session_label}:{pct}% {_compact_pace(pace)}"
-        parts.append((part, _pace_style(part)))
-
-    if credit_entry := _provider_credit_entry(name, snapshot.data):
-        label, value = credit_entry
-        parts.append((f"{label}:{value}", "text.ink"))
-
-    # Antigravity C+G windows
-    if name == "Antigravity":
-        for window in ANTIGRAVITY_CG_WINDOWS:
-            percent = snapshot.data.get(window.percent_key)
-            if not percent_is_valid(percent):
-                continue
-            pct = _percent_str(percent)
-            reset = snapshot.data.get(window.reset_key)
-            reset_str = None if reset is None else str(reset)
-            pace = _pace_label(percent, reset_str, now, window.window_hours)
-            part = f"{window.session_label}:{pct}% {_compact_pace(pace)}"
-            parts.append((part, _pace_style(part)))
-
-    return parts
+    if sort_option == "reset":
+        return sorted(snapshots, key=lambda snapshot: (reset_target(snapshot), snapshot.name))
+    if sort_option == "input":
+        return list(snapshots)
+    return sorted(snapshots, key=lambda snapshot: snapshot.name)
 
 
-def build_loading_screen(message: str, updated_at: datetime, elapsed_seconds: float = 0.0) -> Group:
-    """Build the loading/startup screen as a Rich Group."""
-    header = Text.assemble(
-        ("Gradus", "bold text.cyan"),
-        ("  |  ", "text.muted"),
-        ("Last Updated: ", "text.muted"),
-        (updated_at.strftime("%b %d %H:%M:%S"), "text.yellow"),
-        ("  |  ", "text.muted"),
-        ("Starting up ", "text.muted"),
-        (f"{elapsed_seconds:0.1f}s", "text.cyan"),
+def build_loading_screen(message: str, elapsed_seconds: float = 0.0, *, width: int = 80) -> Group:
+    """Build the startup screen shown until the first snapshot is read."""
+    return Group(
+        build_header("Now", width, f"starting {elapsed_seconds:0.1f}s"),
+        Text(""),
+        Spinner("dots", text=Text(message, style="text.ink"), style="text.cyan"),
+        Text("The first refresh can take a few seconds.", style="text.muted"),
     )
-
-    body = Table.grid(padding=(0, 1))
-    body.add_column()
-    spinner = Spinner("dots", text=Text(message, style="text.ink"), style="text.cyan")
-    body.add_row(spinner)
-    body.add_row(Text("First refresh can take a few seconds.", style="text.muted"))
-    body.add_row(Text("PTY sessions are reused after startup.", style="text.muted"))
-
-    panel = Panel(
-        body,
-        title="[bold text.cyan]Warming Up[/]",
-        subtitle="[text.muted]getting initial usage[/]",
-        border_style="border",
-        subtitle_align="left",
-        padding=(0, 1),
-    )
-
-    footer = Text.assemble(("[q]", "cyan"), " quit  ", ("[r]", "cyan"), " refresh")
-    return Group(header, Text(""), panel, Text(""), footer)
 
 
 # ---------------------------------------------------------------------------

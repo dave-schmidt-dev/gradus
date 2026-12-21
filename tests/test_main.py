@@ -53,6 +53,7 @@ from gradus.__main__ import (
     parse_args,
 )
 from gradus.banked_observation import BankedCandidate, write_sidecar
+from gradus.now_view import build_dashboard
 from gradus.parsing import CodexStatus
 from gradus.paths import installed_runtime_paths
 from gradus.providers import ProviderSnapshot, set_headless
@@ -62,7 +63,7 @@ from gradus.snapshot import (
     build_snapshot_v2_payload,
     warning_membership,
 )
-from gradus.ui import THEME, build_dashboard, render_json
+from gradus.ui import THEME, render_json
 
 NOW = datetime(2026, 3, 14, 8, 22, 30)
 
@@ -572,7 +573,6 @@ class DashboardNoANSILeakageTests(unittest.TestCase):
         console = Console(
             file=StringIO(),
             theme=THEME,
-            force_terminal=True,
             width=92,
             no_color=True,
         )
