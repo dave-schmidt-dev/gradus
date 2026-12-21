@@ -35,6 +35,14 @@ from .history import (
     read_history_evidence,
     recent_auth_failure_count,
 )
+from .history_view import (
+    HistorySeries,
+    HistoryState,
+    build_history_loading_screen,
+    build_history_view,
+    handle_history_key,
+    load_history_series,
+)
 from .json_freshness import mark_unfresh
 from .paths import INSTALLED_MODE, RUNTIME_PATHS
 from .providers import (
@@ -63,17 +71,11 @@ from .snapshot import (
     read_prior_snapshot,
     write_snapshot,
 )
+from .tui_keys import read_keys
 from .ui import (
     THEME,
-    HistorySelection,
     build_dashboard,
-    build_history_loading_screen,
-    build_history_refresh_view,
-    build_history_view,
     build_loading_screen,
-    history_cycle_window,
-    history_move_point,
-    history_select_provider,
     render_json,
 )
 
@@ -501,9 +503,10 @@ def _snapshot_signature() -> tuple[int, int] | None:
     return stat_result.st_mtime_ns, stat_result.st_size
 
 
-def _read_tui_history() -> tuple[list[dict[str, object]], str]:
-    """Read the credential-free journal through its non-mutating evidence API."""
-    return read_history_evidence(Path(SNAPSHOT_V2_PATH).resolve().parent / "history")
+def _read_tui_history() -> tuple[HistorySeries, str]:
+    """Read and index the credential-free journal off the UI thread."""
+    records, status = read_history_evidence(Path(SNAPSHOT_V2_PATH).resolve().parent / "history")
+    return load_history_series(records), status
 
 
 def _canonical_or_refresh(
@@ -1785,10 +1788,12 @@ def main() -> int:
     # not this TUI is open.
     history_executor = ThreadPoolExecutor(max_workers=1)
     history_active = False
-    history_records: list[dict[str, object]] = []
+    history_series: HistorySeries = {}
     history_status = "missing"
-    history_selection = HistorySelection()
+    history_state = HistoryState()
+    history_loaded = False
     history_future = None
+    history_load_started: float | None = None
     history_requested_signature: tuple[int, int] | None = None
     history_loaded_signature: tuple[int, int] | None = None
 
@@ -1805,31 +1810,71 @@ def main() -> int:
             ) as live:
 
                 def begin_history_load() -> None:
-                    """Show the journal-loading state before a background disk read."""
-                    nonlocal history_future, history_requested_signature, history_loaded_signature
+                    """Start a background journal read; show loading only on the first load."""
+                    nonlocal history_future, history_load_started, history_requested_signature
                     if history_future is not None and not history_future.done():
                         return
                     history_requested_signature = _snapshot_signature()
-                    history_loaded_signature = None
-                    live.update(build_history_loading_screen(datetime.now().astimezone()))
-                    live.refresh()
+                    history_load_started = time.monotonic()
+                    if not history_loaded:
+                        live.update(
+                            build_history_loading_screen(
+                                0.0, width=console.width, height=console.height
+                            )
+                        )
+                        live.refresh()
                     history_future = history_executor.submit(_read_tui_history)
 
                 def finish_history_load() -> None:
                     """Consume one completed journal read without probing providers."""
                     nonlocal \
                         history_future, \
-                        history_records, \
+                        history_load_started, \
+                        history_series, \
                         history_status, \
+                        history_loaded, \
                         history_loaded_signature
                     if history_future is None or not history_future.done():
                         return
                     try:
-                        history_records, history_status = history_future.result()
+                        history_series, history_status = history_future.result()
                     except Exception:  # noqa: BLE001 - an unreadable journal is honest unavailable state
-                        history_records, history_status = [], "corrupt"
+                        history_series, history_status = {}, "corrupt"
                     history_future = None
+                    history_load_started = None
+                    history_loaded = True
                     history_loaded_signature = history_requested_signature
+
+                def render_history_tab(refresh_elapsed: float | None = None):
+                    if not history_loaded and history_future is not None:
+                        load_elapsed = (
+                            0.0
+                            if history_load_started is None
+                            else max(0.0, time.monotonic() - history_load_started)
+                        )
+                        return build_history_loading_screen(
+                            load_elapsed,
+                            width=console.width,
+                            height=console.height,
+                            refresh_elapsed=refresh_elapsed,
+                        )
+                    return build_history_view(
+                        history_series,
+                        history_status,
+                        updated_at,
+                        history_state,
+                        width=console.width,
+                        height=console.height,
+                        refresh_elapsed=refresh_elapsed,
+                    )
+
+                def toggle_history_tab() -> None:
+                    nonlocal history_active
+                    history_active = not history_active
+                    if history_active and (
+                        not history_loaded or history_loaded_signature != snapshot_signature
+                    ):
+                        begin_history_load()
 
                 started = time.monotonic()
                 load_executor = ThreadPoolExecutor(max_workers=1)
@@ -1865,8 +1910,7 @@ def main() -> int:
                     refresh_now = False
                     fix_actions = _build_fix_actions(current)
                     while remaining > 0 and not quit_requested:
-                        if history_active:
-                            finish_history_load()
+                        finish_history_load()
                         watched = _read_canonical_snapshots(for_display=True)
                         new_signature = _snapshot_signature()
                         if watched is not None and new_signature != snapshot_signature:
@@ -1879,18 +1923,7 @@ def main() -> int:
                         ):
                             begin_history_load()
                         if history_active:
-                            if history_future is not None:
-                                view = build_history_loading_screen(
-                                    datetime.now().astimezone(), time.monotonic() - started
-                                )
-                            else:
-                                view = build_history_view(
-                                    history_records,
-                                    history_status,
-                                    updated_at,
-                                    history_selection,
-                                    width=console.width,
-                                )
+                            view = render_history_tab()
                         else:
                             view = build_dashboard(
                                 current,
@@ -1903,54 +1936,52 @@ def main() -> int:
                         live.refresh()
                         sleep_until = deadline - remaining + 1
                         wait_time = max(0.0, sleep_until - time.monotonic())
+                        loading_history = history_active and history_future is not None
+                        poll_wait = min(wait_time, 0.12) if loading_history else wait_time
                         if sys.stdin.isatty():
-                            readable, _, _ = select.select([sys.stdin], [], [], wait_time)
+                            readable, _, _ = select.select([sys.stdin], [], [], poll_wait)
                             if readable:
-                                key = sys.stdin.read(1)
-                                if key in ("q", "Q"):
-                                    quit_requested = True
-                                    break
-                                if key in ("r", "R"):
-                                    refresh_now = True
-                                    break
-                                if key in ("t", "T"):
-                                    history_active = not history_active
+                                keys = read_keys(sys.stdin)
+                                handled_immediate = False
+                                for key in keys:
+                                    if key in ("q", "Q"):
+                                        quit_requested = True
+                                        break
+                                    if key in ("r", "R"):
+                                        refresh_now = True
+                                        break
+                                    if key in ("t", "T"):
+                                        toggle_history_tab()
+                                        handled_immediate = True
+                                        continue
                                     if history_active:
-                                        history_selection = HistorySelection()
-                                        history_loaded_signature = None
-                                        begin_history_load()
+                                        history_state = handle_history_key(
+                                            history_state,
+                                            key,
+                                            history_series,
+                                            updated_at,
+                                            console.width,
+                                        )
+                                        handled_immediate = True
+                                        continue
+                                    if key in ("s", "S"):
+                                        sort_option = _next_tui_sort_option(sort_option)
+                                        _save_tui_sort_option(sort_option)
+                                        handled_immediate = True
+                                        continue
+                                    if key in fix_actions:
+                                        _, kind, target = fix_actions[key]
+                                        _launch_fix(kind, target)
+                                if quit_requested or refresh_now:
+                                    break
+                                if handled_immediate:
                                     continue
-                                if history_active:
-                                    if key.isdigit() and key != "0":
-                                        history_selection = history_select_provider(
-                                            history_records, history_selection, int(key) - 1
-                                        )
-                                    elif key == "[":
-                                        history_selection = history_cycle_window(
-                                            history_records, history_selection, -1
-                                        )
-                                    elif key == "]":
-                                        history_selection = history_cycle_window(
-                                            history_records, history_selection, 1
-                                        )
-                                    elif key in ("j", "J"):
-                                        history_selection = history_move_point(
-                                            history_records, history_selection, 1
-                                        )
-                                    elif key in ("k", "K"):
-                                        history_selection = history_move_point(
-                                            history_records, history_selection, -1
-                                        )
-                                    continue
-                                if key in ("s", "S"):
-                                    sort_option = _next_tui_sort_option(sort_option)
-                                    _save_tui_sort_option(sort_option)
-                                    continue
-                                if key in fix_actions:
-                                    _, kind, target = fix_actions[key]
-                                    _launch_fix(kind, target)
+                            elif loading_history:
+                                continue
                         else:
-                            time.sleep(wait_time)
+                            time.sleep(poll_wait)
+                            if loading_history:
+                                continue
                         remaining -= 1
 
                     if quit_requested:
@@ -1971,25 +2002,17 @@ def main() -> int:
                             _refresh_snapshot_once, cwd, enabled_providers, args.debug
                         )
                         while not refresh_future.done():
+                            finish_history_load()
+                            refresh_elapsed = time.monotonic() - refresh_started
                             if history_active:
-                                finish_history_load()
-                            if history_active:
-                                view = build_history_refresh_view(
-                                    history_records,
-                                    history_status,
-                                    updated_at,
-                                    history_selection,
-                                    width=console.width,
-                                    refresh_elapsed_seconds=time.monotonic() - refresh_started,
-                                    history_loading=history_future is not None,
-                                )
+                                view = render_history_tab(refresh_elapsed=refresh_elapsed)
                             else:
                                 view = build_dashboard(
                                     current,
                                     datetime.now(),
                                     0,
                                     updating=True,
-                                    update_elapsed=time.monotonic() - refresh_started,
+                                    update_elapsed=refresh_elapsed,
                                     fix_actions=fix_actions,
                                     sort_option=sort_option,
                                 )
@@ -1998,39 +2021,26 @@ def main() -> int:
                             if sys.stdin.isatty():
                                 readable, _, _ = select.select([sys.stdin], [], [], 0.12)
                                 if readable:
-                                    key = sys.stdin.read(1)
-                                    if key in ("q", "Q"):
-                                        quit_requested = True
-                                        break
-                                    if key in ("s", "S"):
-                                        sort_option = _next_tui_sort_option(sort_option)
-                                        _save_tui_sort_option(sort_option)
-                                    elif key in ("t", "T"):
-                                        history_active = not history_active
+                                    for key in read_keys(sys.stdin):
+                                        if key in ("q", "Q"):
+                                            quit_requested = True
+                                            break
+                                        if key in ("t", "T"):
+                                            toggle_history_tab()
+                                            continue
                                         if history_active:
-                                            history_selection = HistorySelection()
-                                            history_loaded_signature = None
-                                            begin_history_load()
-                                    elif history_active and key.isdigit() and key != "0":
-                                        history_selection = history_select_provider(
-                                            history_records, history_selection, int(key) - 1
-                                        )
-                                    elif history_active and key == "[":
-                                        history_selection = history_cycle_window(
-                                            history_records, history_selection, -1
-                                        )
-                                    elif history_active and key == "]":
-                                        history_selection = history_cycle_window(
-                                            history_records, history_selection, 1
-                                        )
-                                    elif history_active and key in ("j", "J"):
-                                        history_selection = history_move_point(
-                                            history_records, history_selection, 1
-                                        )
-                                    elif history_active and key in ("k", "K"):
-                                        history_selection = history_move_point(
-                                            history_records, history_selection, -1
-                                        )
+                                            history_state = handle_history_key(
+                                                history_state,
+                                                key,
+                                                history_series,
+                                                updated_at,
+                                                console.width,
+                                            )
+                                        elif key in ("s", "S"):
+                                            sort_option = _next_tui_sort_option(sort_option)
+                                            _save_tui_sort_option(sort_option)
+                                    if quit_requested:
+                                        break
                             else:
                                 time.sleep(0.12)
                         if not quit_requested:
