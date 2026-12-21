@@ -89,6 +89,9 @@ _SENSITIVE_TEXT_MARKERS = (
     "account_email=",
 )
 
+# Providers removed from Gradus whose names may remain in retained records.
+_RETIRED_PROVIDERS = ("Cursor",)
+
 _PROVENANCE_BY_PROVIDER: dict[str, dict[str, Any]] = {
     "Antigravity": ANTIGRAVITY_PROVENANCE,
     "Antigravity (Claude)": HISTORY_CLAUDE_PROVENANCE,
@@ -360,6 +363,34 @@ def _history_record_timestamp(record: Mapping[str, Any]) -> datetime | None:
     return _parse_aware(snapshot.get("updated_at")) if isinstance(snapshot, Mapping) else None
 
 
+def _without_retired_providers(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Drop providers Gradus no longer supports from one stored record.
+
+    Records written before a provider's removal stay retained for seven days
+    and still name it, with data keys the current allowlist rejects. Dropping
+    just that provider keeps every other provider's history readable; anything
+    malformed is left in place for the validator to reject.
+    """
+    cleaned = dict(record)
+    snapshot = record.get("snapshot")
+    if isinstance(snapshot, Mapping) and isinstance(snapshot.get("providers"), list):
+        cleaned["snapshot"] = {
+            **snapshot,
+            "providers": [
+                entry
+                for entry in snapshot["providers"]
+                if not (isinstance(entry, Mapping) and entry.get("name") in _RETIRED_PROVIDERS)
+            ],
+        }
+    for key in ("provenance", "observations"):
+        section = record.get(key)
+        if isinstance(section, Mapping):
+            cleaned[key] = {
+                name: value for name, value in section.items() if name not in _RETIRED_PROVIDERS
+            }
+    return cleaned
+
+
 def _valid_history_record(record: object) -> dict[str, Any] | None:
     if (
         not isinstance(record, Mapping)
@@ -367,6 +398,7 @@ def _valid_history_record(record: object) -> dict[str, Any] | None:
         or set(record) != {"history_schema_version", "snapshot", "provenance", "observations"}
     ):
         return None
+    record = _without_retired_providers(record)
     snapshot = _valid_snapshot_payload(record.get("snapshot"))
     if snapshot is None:
         return None

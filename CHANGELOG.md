@@ -19,6 +19,10 @@ history from the overnight release train. New releases use
 
 Planned as 1.11.0.
 
+### Fixed
+
+- Usage history recorded before Cursor was removed is readable again. Each of those records was rejected whole, which hid up to seven days of history for every other provider.
+
 ### Changed
 
 - Qualified the local validation pins on macOS 27.3.

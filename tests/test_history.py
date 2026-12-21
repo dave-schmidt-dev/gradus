@@ -466,6 +466,38 @@ class HistoryQueryTests(unittest.TestCase):
         self.assertEqual(result["results"][0]["reason"], "corrupt_history")
         self.assertNotIn("should never be surfaced", json.dumps(result))
 
+    def _write_retired_provider_record(self, when: datetime) -> Path:
+        """Journal a record as written before the Cursor provider was removed."""
+        self._append(when)
+        path = next(self.history_dir.glob("*.jsonl"))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        cursor = _entry("Cursor", when)
+        cursor["data"] = {"retired_only_percent_left": 40.0}
+        record["snapshot"]["providers"].append(cursor)
+        record["provenance"]["Cursor"] = {"provenance_available": False}
+        record["observations"]["Cursor"] = record["observations"]["Codex"]
+        path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+        return path
+
+    def test_records_naming_a_retired_provider_keep_the_other_providers(self) -> None:
+        self._write_retired_provider_record(datetime(2026, 1, 1, 12, tzinfo=UTC))
+
+        records, status = read_history_evidence(self.history_dir)
+
+        self.assertEqual(status, "ok")
+        names = [entry["name"] for entry in records[0]["snapshot"]["providers"]]
+        self.assertEqual(names, ["Codex"])
+        self.assertEqual(set(records[0]["provenance"]), {"Codex"})
+        self.assertEqual(set(records[0]["observations"]), {"Codex"})
+
+    def test_retired_provider_does_not_excuse_other_damage_in_the_record(self) -> None:
+        path = self._write_retired_provider_record(datetime(2026, 1, 1, 12, tzinfo=UTC))
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record["provenance"]["Codex"] = {"provenance_available": True}
+        path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+        self.assertEqual(read_history_evidence(self.history_dir), ([], "corrupt"))
+
     def test_query_does_not_create_or_harden_history_files(self) -> None:
         missing = Path(self.tmpdir.name) / "missing-history"
         result = query_history(["2026-01-08T12:00:00+00:00"], history_dir=missing)
