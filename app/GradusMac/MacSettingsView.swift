@@ -85,27 +85,6 @@ struct MacSettingsView: View {
                 .foregroundStyle(.secondary)
             }
 
-            // Absent entirely on a Mac that never ran the old launchd job --
-            // an empty "nothing to migrate" section is noise for everyone who
-            // installed Gradus as one app in the first place.
-            if viewModel.legacyMigration != .notApplicable {
-                Section("Legacy Background Job") {
-                    Text(viewModel.legacyMigration.headline)
-                        .font(.callout)
-                        .accessibilityIdentifier("settings-legacy-headline")
-                    Text(viewModel.legacyMigration.explanation)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("settings-legacy-explanation")
-                    if viewModel.legacyMigration.canStartMigration {
-                        Button("Move Refresh into Gradus") {
-                            viewModel.startLegacyMigration()
-                        }
-                        .accessibilityIdentifier("settings-legacy-migrate")
-                    }
-                }
-            }
-
             Section("Display") {
                 Picker("Menu bar", selection: $viewModel.menuBarDisplaySelection) {
                     Label("Gauge", image: MenuBarGaugeIcon.assetName)
@@ -283,10 +262,9 @@ struct MacSettingsView: View {
         // shrink below this ideal height for a smaller visible screen.
         .frame(width: 460)
         .frame(idealHeight: 700)
-        // Read when Settings opens, not on every snapshot: this is the only
-        // screen that renders it, and it costs two `launchctl` calls.
+        // Re-read notification permission when Settings opens so the displayed
+        // state reflects changes made in System Settings while it was closed.
         .onAppear {
-            viewModel.refreshLegacyMigration()
             Task { await viewModel.refreshResetNotificationAuthorization() }
         }
     }

@@ -174,7 +174,6 @@ final class PublishPipeline {
         coordinator: PublishCoordinator? = nil
     ) {
         self.viewModel = viewModel ?? PublisherViewModel(
-            legacyMigrator: LegacyRuntimeMigratorFactory.make(),
             warningNotificationScheduler: LocalWarningNotificationScheduler()
         )
         self.coordinator = coordinator

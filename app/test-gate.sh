@@ -97,13 +97,13 @@ COUNTING_LEG_REPORTERS=(
 # commits, and an exact floor there would make every added test a gate edit.
 # Slack of a few tests still fails a leg that collapses.
 #
-# `GradusMac` (index 2) observed 240 tests on 2026-09-24. It retains five tests
+# `GradusMac` (index 2) observed 228 tests on 2026-12-22. It retains five tests
 # of growth slack, like index 0, while still failing a collapsed suite.
 #
 # `GradusMacUI` (index 3) is pinned exactly, like index 6: it is a fixed
 # scenario set (menu, required-iCloud, quit lifecycle), so losing one is a lost
 # behavior rather than ordinary churn.
-COUNTING_LEG_MINIMUMS=(127 1200 235 4 16 20 363 3 9 20 18 6 5 5 15 5 5 4 31 18)
+COUNTING_LEG_MINIMUMS=(127 1200 223 4 16 20 363 3 9 20 18 6 5 5 15 5 5 4 31 18)
 COUNTING_LEG_SOURCES=(
   "GradusKit"
   "../tests"
