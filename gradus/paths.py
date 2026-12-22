@@ -21,7 +21,6 @@ class RuntimePaths:
     public_state_root: Path
     private_cache_root: Path
     log_root: Path
-    legacy_snapshot_v2_mirror: Path | None = None
 
     @property
     def snapshot_path(self) -> Path:
@@ -73,33 +72,18 @@ def _assert_nonaliasing(paths: RuntimePaths) -> RuntimePaths:
     }
     if len(owned) != 3:
         raise ValueError("public state, private cache, and log roots must not alias")
-    if paths.legacy_snapshot_v2_mirror is not None:
-        mirror = _absolute(paths.legacy_snapshot_v2_mirror)
-        if mirror in {
-            _absolute(paths.snapshot_path),
-            _absolute(paths.snapshot_v2_path),
-        }:
-            raise ValueError("legacy mirror must not alias a canonical snapshot")
     return paths
 
 
-def source_runtime_paths(
-    *,
-    project_root: Path = PROJECT_ROOT,
-    application_support_root: Path | None = None,
-) -> RuntimePaths:
-    """Return checkout-local source paths plus the rollback-only Mac mirror."""
+def source_runtime_paths(*, project_root: Path = PROJECT_ROOT) -> RuntimePaths:
+    """Return checkout-local source paths."""
     root = _absolute(project_root)
-    app_support = _absolute(
-        application_support_root or (Path.home() / "Library" / "Application Support" / "Gradus")
-    )
     return _assert_nonaliasing(
         RuntimePaths(
             mode=SOURCE_MODE,
             public_state_root=root / ".state",
             private_cache_root=root / ".cache",
             log_root=root / ".logs",
-            legacy_snapshot_v2_mirror=app_support / "snapshot-v2.json",
         )
     )
 
@@ -143,10 +127,7 @@ def resolve_runtime_paths(
     if marker == SOURCE_MODE:
         if require_installed:
             raise ValueError("bundled agent requires GRADUS_RUNTIME_MODE=installed")
-        return source_runtime_paths(
-            project_root=project_root,
-            application_support_root=application_support_root,
-        )
+        return source_runtime_paths(project_root=project_root)
     if marker == INSTALLED_MODE:
         return installed_runtime_paths(
             application_support_root=application_support_root,

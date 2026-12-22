@@ -22,7 +22,6 @@ from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager
 from datetime import datetime, timedelta
-from enum import Enum
 from pathlib import Path
 
 from rich.console import Console
@@ -45,7 +44,7 @@ from .history_view import (
 )
 from .json_freshness import mark_unfresh
 from .now_view import build_dashboard
-from .paths import INSTALLED_MODE, RUNTIME_PATHS
+from .paths import RUNTIME_PATHS
 from .providers import (
     ProviderSnapshot,
     fetch_provider_snapshot,
@@ -54,7 +53,6 @@ from .providers import (
 from .providers._base import _PROVIDER_REGISTRY
 from .snapshot import (
     CANONICAL_PROVIDERS,
-    LEGACY_CLAUDE_UNAVAILABLE_ERROR,
     SNAPSHOT_PATH,
     SNAPSHOT_V2_PATH,
     STALE_THRESHOLD_SECONDS,
@@ -64,9 +62,7 @@ from .snapshot import (
     build_snapshot_payload,
     build_snapshot_v2_payload,
     is_antigravity_auth_retry,
-    legacy_claude_unavailable_entry,
     percent_is_valid,
-    project_legacy_claude_entry,
     read_prior_snapshot,
     write_snapshot,
 )
@@ -115,7 +111,7 @@ _AUTH_KEYWORDS = (
 )
 
 # Claude's usage endpoint is materially more sensitive to polling than the
-# other providers.  The launchd cadence remains 120s, but a Claude probe is
+# other providers.  The producer cadence remains 120s, but a Claude probe is
 # allowed at most once per ten minutes.  This is producer policy, not a second
 # cache: the previous attempt/success timestamps come from snapshot-v2.
 CLAUDE_MIN_PROBE_INTERVAL_SECONDS = 600
@@ -123,14 +119,6 @@ CLAUDE_LOCAL_CREDENTIAL_FAILURE_PREFIX = "Claude Code OAuth credentials unavaila
 # A real 429 means the endpoint's rolling allowance has not recovered yet.
 # Back off for an hour instead of retrying every normal Claude interval.
 CLAUDE_RATE_LIMIT_BACKOFF_SECONDS = 3600
-_LEGACY_CLAUDE_LAUNCHD_LABEL = "local.gradus-snapshot"
-_LAUNCHCTL_TIMEOUT_SECONDS = 2.0
-
-
-class _LegacyClaudeOwnership(Enum):
-    INACTIVE = "inactive"
-    ACTIVE = "active"
-    UNCERTAIN = "uncertain"
 
 
 class _CanonicalProviderDeferred:
@@ -157,64 +145,6 @@ class _CanonicalClaudeCooldown(_CanonicalProviderDeferred):
 
     def __init__(self, entry: Mapping[str, object]) -> None:
         super().__init__("Claude", entry)
-
-
-def _legacy_claude_snapshot_path() -> Path:
-    """Return the retired producer's public schema-v2 mirror path."""
-    return RUNTIME_PATHS.public_state_root.parent / "snapshot-v2.json"
-
-
-def _legacy_claude_ownership() -> _LegacyClaudeOwnership:
-    """Return the installed legacy job's fail-closed Claude ownership state."""
-    if RUNTIME_PATHS.mode != INSTALLED_MODE:
-        return _LegacyClaudeOwnership.INACTIVE
-    domain = f"gui/{os.getuid()}"
-    try:
-        loaded = subprocess.run(
-            ["/bin/launchctl", "print", f"{domain}/{_LEGACY_CLAUDE_LAUNCHD_LABEL}"],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=_LAUNCHCTL_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return _LegacyClaudeOwnership.UNCERTAIN
-    if loaded.returncode != 0:
-        return (
-            _LegacyClaudeOwnership.INACTIVE
-            if loaded.returncode == 113
-            else _LegacyClaudeOwnership.UNCERTAIN
-        )
-    try:
-        disabled = subprocess.run(
-            ["/bin/launchctl", "print-disabled", domain],
-            capture_output=True,
-            text=True,
-            timeout=_LAUNCHCTL_TIMEOUT_SECONDS,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return _LegacyClaudeOwnership.UNCERTAIN
-    if disabled.returncode != 0:
-        return _LegacyClaudeOwnership.UNCERTAIN
-    if not re.search(r"disabled services\s*=\s*\{", disabled.stdout) or "}" not in disabled.stdout:
-        return _LegacyClaudeOwnership.UNCERTAIN
-    match = re.search(
-        rf'(?m)^\s*"?{re.escape(_LEGACY_CLAUDE_LAUNCHD_LABEL)}"?\s*=>\s*'
-        r"([^\s,}]+)\s*,?\s*$",
-        disabled.stdout,
-    )
-    if match is None:
-        return (
-            _LegacyClaudeOwnership.UNCERTAIN
-            if _LEGACY_CLAUDE_LAUNCHD_LABEL in disabled.stdout
-            else _LegacyClaudeOwnership.ACTIVE
-        )
-    if match.group(1) == "false":
-        return _LegacyClaudeOwnership.ACTIVE
-    if match.group(1) in {"disabled", "true"}:
-        return _LegacyClaudeOwnership.INACTIVE
-    return _LegacyClaudeOwnership.UNCERTAIN
 
 
 def _canonical_entry(
@@ -249,10 +179,7 @@ def _provider_next_probe_at(
     # This is a builder-synthesized absence marker, not an attempted Claude
     # probe. Never let a scoped snapshot write turn it into a 10-minute
     # cooldown that hides a newly re-enabled Claude provider.
-    if entry.get("error") in (
-        "provider not enabled",
-        LEGACY_CLAUDE_UNAVAILABLE_ERROR,
-    ):
+    if entry.get("error") == "provider not enabled":
         return now
     # The failure came from a local Keychain read with no network call, so
     # re-probing on the next tick is free and lets a fresh login clear the
@@ -623,16 +550,6 @@ def parse_args() -> argparse.Namespace:
         "--debug", action="store_true", help="Log at DEBUG level in the gradus log file."
     )
     parser.add_argument(
-        "--publisher-watchdog",
-        action="store_true",
-        dest="publisher_watchdog",
-        help=(
-            "Relaunch the macOS CloudKit publisher if it has died while the snapshot "
-            "stayed fresh, then exit. Opt-in: only the launchd producer passes this, so "
-            "no test, hermetic run, or interactive session can ever spawn the app."
-        ),
-    )
-    parser.add_argument(
         "--tls-trust-report",
         action="store_true",
         dest="tls_trust_report",
@@ -687,26 +604,12 @@ def parse_args() -> argparse.Namespace:
         help="Mark historical evidence unverified when its match is farther away.",
     )
     args = parser.parse_args()
-    if args.publisher_watchdog:
-        conflicts = [
-            flag
-            for flag, enabled in (
-                ("--once", args.once),
-                ("--json", args.json),
-                ("--refresh-snapshot", args.refresh_snapshot),
-                ("--verify-refresh-health", args.verify_refresh_health),
-            )
-            if enabled
-        ]
-        if conflicts:
-            parser.error("argument --publisher-watchdog: not allowed with " + ", ".join(conflicts))
     if args.tls_trust_report:
         conflicts = [
             flag
             for flag, enabled in (
                 ("--once", args.once),
                 ("--json", args.json),
-                ("--publisher-watchdog", args.publisher_watchdog),
                 ("--refresh-snapshot", args.refresh_snapshot),
                 ("--verify-refresh-health", args.verify_refresh_health),
                 ("--history-at", bool(args.history_at)),
@@ -917,7 +820,6 @@ def _write_snapshot_versions(
     lock_timeout: float | None = None,
     lock_poll_interval: float = 0.1,
     journal_history: bool = False,
-    projected_claude_entry: Mapping[str, object] | None = None,
     on_committed: Callable[[Mapping[str, object]], None] | None = None,
 ) -> tuple[bool, bool] | tuple[bool, bool, bool]:
     """Write v1 and v2 independently, optionally journaling committed v2.
@@ -925,9 +827,9 @@ def _write_snapshot_versions(
     Each returned flag means "this destination is healthy", which is true both
     when this call committed the payload and when it correctly declined to
     because a concurrent writer had already put a *newer* one there. Gradus
-    runs two writers on overlapping 120s cycles (the TUI and the launchd
-    ``local.gradus-snapshot`` job), so one of them loses the race every cycle;
-    losing is a correct no-op, not a failure, and must not be reported as one.
+    can run two writers on overlapping 120s cycles, so one of them loses the
+    race every cycle; losing is a correct no-op, not a failure, and must not
+    be reported as one.
     Only :attr:`SnapshotWrite.FAILED` -- a lock, serialization, or IO error --
     is a failure.
 
@@ -967,7 +869,6 @@ def _write_snapshot_versions(
                 when,
                 prior=read_prior_snapshot(SNAPSHOT_PATH),
                 prior_auth_failures=prior_auth_failures,
-                projected_claude_entry=projected_claude_entry,
             ),
             # Passed explicitly. `write_snapshot`'s default binds `snapshot.py`'s
             # module-level SNAPSHOT_PATH at import, so omitting it made the read
@@ -992,7 +893,6 @@ def _write_snapshot_versions(
             when,
             prior=read_prior_snapshot(SNAPSHOT_V2_PATH),
             prior_auth_failures=prior_auth_failures,
-            projected_claude_entry=projected_claude_entry,
         )
         v2_result = write_snapshot(
             v2_payload,
@@ -1156,38 +1056,15 @@ def _refresh_snapshot_once(
         set_headless(False)
         prior_payload = read_prior_snapshot(SNAPSHOT_V2_PATH)
         probe_time = datetime.now().astimezone()
-        projected_claude_entry: Mapping[str, object] | None = None
-        providers_to_initialize = enabled_providers
-        legacy_ownership = _LegacyClaudeOwnership.INACTIVE
-        if RUNTIME_PATHS.mode == INSTALLED_MODE:
-            _refresh_progress("checking legacy Claude ownership")
-            legacy_ownership = _legacy_claude_ownership()
-        if legacy_ownership is not _LegacyClaudeOwnership.INACTIVE:
-            if legacy_ownership is _LegacyClaudeOwnership.ACTIVE:
-                projected_claude_entry = project_legacy_claude_entry(
-                    read_prior_snapshot(_legacy_claude_snapshot_path()), probe_time
-                )
-            if projected_claude_entry is None:
-                projected_claude_entry = legacy_claude_unavailable_entry()
-                if legacy_ownership is _LegacyClaudeOwnership.UNCERTAIN:
-                    _refresh_progress("provider Claude unavailable; legacy ownership uncertain")
-                else:
-                    _refresh_progress("provider Claude unavailable from legacy owner")
-            else:
-                _refresh_progress("provider Claude projected from legacy owner")
-            if enabled_providers is None:
-                providers_to_initialize = set(_PROVIDER_REGISTRY) - {"Claude"}
-            else:
-                providers_to_initialize = set(enabled_providers) - {"Claude"}
         providers, cleanup = initialize_providers(
             cwd,
-            providers_to_initialize,
+            enabled_providers,
             on_status=_refresh_progress,
         )
-        # launchd owns the producer tick while this path assigns each provider
-        # a stable cadence. Deferred canonical results still flow through the
-        # normal builders, so every invocation commits one coherent snapshot.
-        # Claude's existing cooldown/backoff remains authoritative.
+        # This path assigns each provider a stable cadence. Deferred canonical
+        # results still flow through the normal builders, so every invocation
+        # commits one coherent snapshot. Claude's existing cooldown/backoff
+        # remains authoritative.
         providers = _schedule_refresh_providers(
             providers,
             prior_payload,
@@ -1284,7 +1161,6 @@ def _refresh_snapshot_once(
                 else lock_poll_interval
             ),
             journal_history=True,
-            projected_claude_entry=projected_claude_entry,
             on_committed=write_banked_after_commit,
         )
         # Both snapshot versions committed: the refresh worked. A history
@@ -1377,8 +1253,8 @@ def _health_sample_reason(
                 if observed_at is not None and observed_at <= updated_at:
                     return updated_at, "carried-auth"
             # Names come from the fixed required-provider set rather than the
-            # provider's error text: this line is written to a non-private
-            # launchd log and must remain diagnostic without leaking details.
+            # provider's error text: this line is written to a non-private log
+            # and must remain diagnostic without leaking details.
             name = entry.get("name")
             assert isinstance(name, str)
             return updated_at, f"provider {name} not healthy"
@@ -1476,9 +1352,9 @@ def _cbreak_mode():
 
 
 # Anchored to the package's own directory, exactly like SNAPSHOT_PATH, NOT to
-# the cwd. `local.gradus-snapshot` runs from launchd with a working directory
-# gradus does not control, so a relative `.logs/gradus.log` would scatter log
-# files wherever the job happened to start -- and the one place it would never
+# the cwd. The background producer can run with a working directory gradus
+# does not control, so a relative `.logs/gradus.log` would scatter log files
+# wherever the process happened to start -- and the one place it would never
 # be is where someone would look for it.
 _LOG_PATH = RUNTIME_PATHS.log_path
 
@@ -1618,10 +1494,6 @@ def main() -> int:
         from .banked_keychain import helper_main
 
         return helper_main(attended=getattr(args, "authorize_banked_access", False))
-    if getattr(args, "publisher_watchdog", False):
-        from .publisher_watchdog import main as _publisher_watchdog_main
-
-        return _publisher_watchdog_main()
     if getattr(args, "tls_trust_report", False):
         from .tls import trust_report
 
@@ -1641,7 +1513,7 @@ def main() -> int:
     if getattr(args, "refresh_snapshot", False):
         return _refresh_snapshot_once(cwd, None, args.debug)
 
-    # Every user-facing surface reads the same launchd-owned v2 snapshot.
+    # Every user-facing surface reads the same producer-owned v2 snapshot.
     # Provider initialization is intentionally absent here: only the explicit
     # single-flight producer above may perform authenticated probes.
     if getattr(args, "json", False):

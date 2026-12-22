@@ -616,10 +616,6 @@
           "tests/**/*.py",
           "tests/fixtures/*",
           "*.md",
-          "launchd/*.in",
-          "launchd/*.sh",
-          "launchd/lib/*.py",
-          "launchd/lib/*.sh",
           "monitor",
           ".file-size-exceptions"
         ]

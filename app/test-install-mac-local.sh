@@ -325,23 +325,11 @@ setup_case() {
   unset FAKE_OPEN_EXIT FAKE_PKILL_EXIT FAKE_BUNDLE_IDENTIFIER
   unset FAKE_XCODEBUILD_EXIT FAKE_RUNTIME_BUILD_EXIT FAKE_RUNTIME_BUILD_SKIP_OUTPUT
   unset FAKE_DERIVED_DATA_OPEN_PATH
-  # The legacy-job notice must not depend on whether this developer's own Mac
-  # still runs local.gradus-snapshot.
-  export GRADUS_LEGACY_HOME="$CASE_ROOT/legacy-home"
-  mkdir -p "$GRADUS_LEGACY_HOME"
   # Per case. The export is staged outside the checkout because ~/Documents is
   # file-provider managed, and the default stage lives in $TMPDIR -- shared
   # with whatever this developer last built. Without this the fixtures would
   # inherit a real export, and a fixture's clean step would delete one.
   export GRADUS_EXPORT_ROOT="$CASE_ROOT/stage"
-}
-
-install_legacy_job_fixture() {
-  mkdir -p "$GRADUS_LEGACY_HOME/Library/LaunchAgents"
-  printf 'legacy plist\n' > "$GRADUS_LEGACY_HOME/Library/LaunchAgents/local.gradus-snapshot.plist"
-  mkdir -p "$GRADUS_LEGACY_HOME/.launchd/scripts"
-  printf '#!/bin/sh\n' > "$GRADUS_LEGACY_HOME/.launchd/scripts/gradus_snapshot.sh"
-  chmod 755 "$GRADUS_LEGACY_HOME/.launchd/scripts/gradus_snapshot.sh"
 }
 
 make_bundle() {
@@ -689,31 +677,6 @@ derived_data_path="$(<"$FAKE_RUNTIME/derived-data-paths")"
 [[ "$derived_data_path" == "$CASE_TMPDIR"/gradus-mac-derived-data.* ]] ||
   fail "failed archive did not use a run-scoped temporary DerivedData path"
 [[ ! -e "$derived_data_path" ]] || fail "failed archive leaked its DerivedData directory"
-end
-
-begin "leaves a detected legacy job installed, untouched, and named"
-setup_case legacy-present
-install_legacy_job_fixture
-make_bundle "$GRADUS_EXPORT_ROOT/export/Gradus.app"
-run_install --skip-build || fail "install exited non-zero with a legacy job present"
-grep -q "still installed and untouched" "$FAKE_RUNTIME/stdout" ||
-  fail "did not say the legacy job was left alone"
-grep -q "Legacy Background Job" "$FAKE_RUNTIME/stdout" ||
-  fail "did not point at the one place that can migrate it"
-# The cutover is the app's decision, with a rollback. An installer that has
-# already exited cannot put anything back, so it deletes nothing.
-[[ -f "$GRADUS_LEGACY_HOME/Library/LaunchAgents/local.gradus-snapshot.plist" ]] ||
-  fail "installer deleted the legacy plist"
-[[ -x "$GRADUS_LEGACY_HOME/.launchd/scripts/gradus_snapshot.sh" ]] ||
-  fail "installer deleted the legacy wrapper"
-end
-
-begin "says nothing about a legacy job that is not installed"
-setup_case legacy-absent
-make_bundle "$GRADUS_EXPORT_ROOT/export/Gradus.app"
-run_install --skip-build || fail "install exited non-zero"
-grep -q "still installed and untouched" "$FAKE_RUNTIME/stdout" &&
-  fail "invented a legacy job that is not there"
 end
 
 # ------------------------------------------------- LaunchServices identity

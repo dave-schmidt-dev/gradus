@@ -8,7 +8,6 @@ import fcntl
 import json
 import logging
 import os
-import plistlib
 import subprocess
 import tempfile
 import threading
@@ -33,9 +32,6 @@ from gradus.__main__ import (
     _is_auth_error,
     _is_transient_probe_error,
     _launch_fix,
-    _legacy_claude_ownership,
-    _legacy_claude_snapshot_path,
-    _LegacyClaudeOwnership,
     _provider_next_probe_at,
     _refresh_snapshot_once,
     _release_refresh_snapshot_lock,
@@ -1222,8 +1218,8 @@ class HistoryPersistenceIntegrationTests(unittest.TestCase):
     def test_losing_a_write_race_is_not_reported_as_a_persistence_failure(self) -> None:
         """A stale skip defers journaling to the winner instead of failing.
 
-        Gradus runs two writers on overlapping 120s cycles (the TUI and the
-        launchd job), so one loses every cycle. Before this was fixed,
+        Two writers can race on overlapping 120s cycles, so one loses every
+        cycle. Before this was fixed,
         ``write_snapshot`` returned True for the skip, the caller's readback
         check then failed, and a correct no-op was logged as
         ``v1=True v2=True history=False`` every two minutes for over a day.
@@ -1501,7 +1497,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             ("--tls-trust-report", "--once"),
             ("--tls-trust-report", "--refresh-snapshot"),
             ("--tls-trust-report", "--verify-refresh-health"),
-            ("--tls-trust-report", "--publisher-watchdog"),
             ("--tls-trust-report", "--history-at", "2026-01-01T00:00:00+00:00"),
         ):
             with self.subTest(args=args), patch("sys.argv", ["gradus", *args]):
@@ -1509,11 +1504,45 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                     parse_args()
                 self.assertEqual(ctx.exception.code, 2)
 
-    def test_retired_write_snapshot_flag_is_rejected(self) -> None:
-        with patch("sys.argv", ["gradus", "--write-snapshot"]):
-            with self.assertRaises(SystemExit) as ctx:
-                parse_args()
-        self.assertEqual(ctx.exception.code, 2)
+    def test_retired_flags_are_rejected(self) -> None:
+        for flag in ("--write-snapshot", "--publisher-watchdog"):
+            with self.subTest(flag=flag), patch("sys.argv", ["gradus", flag]):
+                with self.assertRaises(SystemExit) as ctx:
+                    parse_args()
+                self.assertEqual(ctx.exception.code, 2)
+
+    def test_installed_refresh_does_not_probe_retired_launchctl_job(self) -> None:
+        provider = MagicMock()
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "Installed"
+            state_dir.mkdir()
+            with (
+                patch(
+                    "gradus.__main__.RUNTIME_PATHS",
+                    SimpleNamespace(mode="installed", public_state_root=state_dir),
+                ),
+                patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
+                patch("gradus.__main__.read_prior_snapshot", return_value=None),
+                patch(
+                    "gradus.__main__.initialize_providers",
+                    return_value=([("Claude", provider)], []),
+                ),
+                patch(
+                    "gradus.__main__.fetch_provider_snapshot",
+                    return_value=ProviderSnapshot(name="Claude", ok=True, source="api"),
+                ),
+                patch("gradus.__main__.set_headless"),
+                patch("gradus.__main__.subprocess.run") as run,
+                patch(
+                    "gradus.__main__._write_snapshot_versions",
+                    return_value=(True, True, True),
+                ) as write,
+                patch("gradus.__main__.sys.stderr", StringIO()),
+            ):
+                self.assertEqual(_refresh_snapshot_once(tmp, None, False), 0)
+
+            run.assert_not_called()
+            self.assertNotIn("projected_claude_entry", write.call_args.kwargs)
 
     def test_refresh_reports_safe_schedule_start_and_complete_progress(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -1575,310 +1604,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             self.assertIn("refresh: provider OpenCode Go complete", status)
             self.assertIn("refresh: completed", status)
             self.assertNotIn("raw-data-sentinel", status)
-
-    def test_installed_legacy_claude_owner_suppresses_initialization_and_fetch(self) -> None:
-        class ClaudeProvider:
-            init_count = 0
-            fetch_count = 0
-
-            def __init__(self) -> None:
-                type(self).init_count += 1
-
-            def fetch(self) -> ProviderSnapshot:
-                type(self).fetch_count += 1
-                return ProviderSnapshot(name="Claude", ok=True, source="api")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            state_dir = root / "Installed"
-            state_dir.mkdir()
-            observed = datetime.now(timezone.utc) - timedelta(seconds=20)
-            legacy_path = root / "snapshot-v2.json"
-            legacy_payload = {
-                "schema_version": 2,
-                "updated_at": observed.isoformat(),
-                "providers": [
-                    {
-                        "name": "Claude",
-                        "ok": True,
-                        "error": None,
-                        "windows": [],
-                        "data": {"session_percent_left": 72.5},
-                        "observed_at": observed.isoformat(),
-                        "probe_attempted_at": observed.isoformat(),
-                    }
-                ],
-            }
-            stderr = StringIO()
-
-            def fake_read(path: Path | None = None) -> dict | None:
-                return legacy_payload if path == legacy_path else None
-
-            with (
-                patch(
-                    "gradus.__main__.RUNTIME_PATHS",
-                    SimpleNamespace(mode="installed", public_state_root=state_dir),
-                ),
-                patch.dict(
-                    "gradus.__main__._PROVIDER_REGISTRY", {"Claude": ClaudeProvider}, clear=True
-                ),
-                patch(
-                    "gradus.__main__._legacy_claude_ownership",
-                    return_value=_LegacyClaudeOwnership.ACTIVE,
-                ),
-                patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
-                patch("gradus.__main__.read_prior_snapshot", side_effect=fake_read),
-                patch("gradus.__main__.set_headless"),
-                patch(
-                    "gradus.__main__._write_snapshot_versions",
-                    return_value=(True, True, True),
-                ) as write,
-                patch("gradus.__main__.sys.stderr", stderr),
-            ):
-                self.assertEqual(_legacy_claude_snapshot_path(), legacy_path)
-                result = _refresh_snapshot_once(tmp, None, False)
-
-            self.assertEqual(result, 0)
-            self.assertEqual(ClaudeProvider.init_count, 0)
-            self.assertEqual(ClaudeProvider.fetch_count, 0)
-            self.assertEqual(
-                write.call_args.kwargs["projected_claude_entry"], legacy_payload["providers"][0]
-            )
-            status = stderr.getvalue()
-            self.assertIn("refresh: provider Claude projected from legacy owner", status)
-            self.assertNotIn("72.5", status)
-
-    def test_installed_legacy_claude_owner_uses_fixed_unavailable_without_fallback(self) -> None:
-        class ClaudeProvider:
-            init_count = 0
-
-            def __init__(self) -> None:
-                type(self).init_count += 1
-
-            def fetch(self) -> ProviderSnapshot:
-                raise AssertionError("legacy-owned Claude must not fetch")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            state_dir = Path(tmp) / "Installed"
-            state_dir.mkdir()
-            stderr = StringIO()
-            with (
-                patch(
-                    "gradus.__main__.RUNTIME_PATHS",
-                    SimpleNamespace(mode="installed", public_state_root=state_dir),
-                ),
-                patch(
-                    "gradus.__main__._legacy_claude_ownership",
-                    return_value=_LegacyClaudeOwnership.ACTIVE,
-                ),
-                patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
-                patch("gradus.__main__.read_prior_snapshot", return_value=None),
-                patch.dict(
-                    "gradus.__main__._PROVIDER_REGISTRY", {"Claude": ClaudeProvider}, clear=True
-                ),
-                patch("gradus.__main__.fetch_provider_snapshot") as fetch,
-                patch("gradus.__main__.set_headless"),
-                patch(
-                    "gradus.__main__._write_snapshot_versions",
-                    return_value=(True, True, True),
-                ) as write,
-                patch("gradus.__main__.sys.stderr", stderr),
-            ):
-                result = _refresh_snapshot_once(tmp, None, False)
-
-            self.assertEqual(result, 0)
-            self.assertEqual(ClaudeProvider.init_count, 0)
-            fetch.assert_not_called()
-            projection = write.call_args.kwargs["projected_claude_entry"]
-            self.assertEqual(projection["error"], "legacy Claude snapshot unavailable")
-            self.assertEqual(projection["probe_attempted_at"], None)
-            self.assertIn(
-                "refresh: provider Claude unavailable from legacy owner", stderr.getvalue()
-            )
-
-    def test_uncertain_legacy_claude_ownership_suppresses_provider_fail_closed(self) -> None:
-        class ClaudeProvider:
-            init_count = 0
-
-            def __init__(self) -> None:
-                type(self).init_count += 1
-
-        with tempfile.TemporaryDirectory() as tmp:
-            state_dir = Path(tmp) / "Installed"
-            state_dir.mkdir()
-            stderr = StringIO()
-            with (
-                patch(
-                    "gradus.__main__.RUNTIME_PATHS",
-                    SimpleNamespace(mode="installed", public_state_root=state_dir),
-                ),
-                patch(
-                    "gradus.__main__._legacy_claude_ownership",
-                    return_value=_LegacyClaudeOwnership.UNCERTAIN,
-                ),
-                patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
-                patch("gradus.__main__.read_prior_snapshot", return_value=None),
-                patch.dict(
-                    "gradus.__main__._PROVIDER_REGISTRY", {"Claude": ClaudeProvider}, clear=True
-                ),
-                patch("gradus.__main__.fetch_provider_snapshot") as fetch,
-                patch("gradus.__main__.set_headless"),
-                patch(
-                    "gradus.__main__._write_snapshot_versions",
-                    return_value=(True, True, True),
-                ) as write,
-                patch("gradus.__main__.sys.stderr", stderr),
-            ):
-                result = _refresh_snapshot_once(tmp, None, False)
-
-            self.assertEqual(result, 0)
-            self.assertEqual(ClaudeProvider.init_count, 0)
-            fetch.assert_not_called()
-            self.assertEqual(
-                write.call_args.kwargs["projected_claude_entry"]["error"],
-                "legacy Claude snapshot unavailable",
-            )
-            self.assertIn(
-                "refresh: provider Claude unavailable; legacy ownership uncertain",
-                stderr.getvalue(),
-            )
-
-    def test_installed_legacy_claude_requires_loaded_and_not_disabled(self) -> None:
-        runtime = SimpleNamespace(mode="installed", public_state_root=Path("/tmp/Gradus/Installed"))
-        loaded = subprocess.CompletedProcess([], 0, "", "")
-        cases = (
-            (
-                'disabled services = {\n"local.gradus-snapshot" => disabled\n}',
-                _LegacyClaudeOwnership.INACTIVE,
-            ),
-            (
-                'disabled services = {\n"local.gradus-snapshot" => false\n}',
-                _LegacyClaudeOwnership.ACTIVE,
-            ),
-            (
-                'disabled services = {\n"local.gradus-snapshot" => true\n}',
-                _LegacyClaudeOwnership.INACTIVE,
-            ),
-            ("disabled services = {\n}", _LegacyClaudeOwnership.ACTIVE),
-        )
-        for output, expected in cases:
-            with (
-                self.subTest(output=output),
-                patch("gradus.__main__.RUNTIME_PATHS", runtime),
-                patch(
-                    "gradus.__main__.subprocess.run",
-                    side_effect=[loaded, subprocess.CompletedProcess([], 0, output, "")],
-                ) as run,
-            ):
-                self.assertIs(_legacy_claude_ownership(), expected)
-                self.assertEqual(run.call_count, 2)
-
-    def test_unloaded_or_noninstalled_legacy_claude_keeps_normal_behavior(self) -> None:
-        installed = SimpleNamespace(
-            mode="installed", public_state_root=Path("/tmp/Gradus/Installed")
-        )
-        with (
-            patch("gradus.__main__.RUNTIME_PATHS", installed),
-            patch(
-                "gradus.__main__.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 113, "", ""),
-            ) as run,
-        ):
-            self.assertIs(_legacy_claude_ownership(), _LegacyClaudeOwnership.INACTIVE)
-            run.assert_called_once()
-
-        source = SimpleNamespace(mode="source", public_state_root=Path("/tmp/project/.state"))
-        with (
-            patch("gradus.__main__.RUNTIME_PATHS", source),
-            patch("gradus.__main__.subprocess.run") as run,
-        ):
-            self.assertIs(_legacy_claude_ownership(), _LegacyClaudeOwnership.INACTIVE)
-            run.assert_not_called()
-
-    def test_first_legacy_claude_launchctl_uncertainty_fails_closed(self) -> None:
-        runtime = SimpleNamespace(mode="installed", public_state_root=Path("/tmp/Gradus/Installed"))
-        cases = (
-            subprocess.TimeoutExpired(["launchctl", "print"], 2),
-            OSError("launchctl unavailable"),
-            subprocess.CompletedProcess([], 1, "", ""),
-            subprocess.CompletedProcess([], 64, "", ""),
-        )
-        for first_result in cases:
-            with (
-                self.subTest(first_result=first_result),
-                patch("gradus.__main__.RUNTIME_PATHS", runtime),
-                patch("gradus.__main__.subprocess.run", side_effect=[first_result]),
-            ):
-                self.assertIs(_legacy_claude_ownership(), _LegacyClaudeOwnership.UNCERTAIN)
-
-        with (
-            patch("gradus.__main__.RUNTIME_PATHS", runtime),
-            patch(
-                "gradus.__main__.subprocess.run",
-                return_value=subprocess.CompletedProcess([], 113, "", ""),
-            ),
-        ):
-            self.assertIs(_legacy_claude_ownership(), _LegacyClaudeOwnership.INACTIVE)
-
-    def test_loaded_legacy_claude_with_unreadable_disabled_state_is_uncertain(self) -> None:
-        runtime = SimpleNamespace(mode="installed", public_state_root=Path("/tmp/Gradus/Installed"))
-        loaded = subprocess.CompletedProcess([], 0, "", "")
-        cases = (
-            subprocess.TimeoutExpired(["launchctl", "print-disabled"], 2),
-            subprocess.CompletedProcess([], 1, "", ""),
-            subprocess.CompletedProcess(
-                [],
-                0,
-                'disabled services = {\n"local.gradus-snapshot" => unknown\n}',
-                "",
-            ),
-            subprocess.CompletedProcess([], 0, "not a disabled-services map", ""),
-        )
-        for second_result in cases:
-            with (
-                self.subTest(second_result=second_result),
-                patch("gradus.__main__.RUNTIME_PATHS", runtime),
-                patch("gradus.__main__.subprocess.run", side_effect=[loaded, second_result]),
-            ):
-                self.assertIs(_legacy_claude_ownership(), _LegacyClaudeOwnership.UNCERTAIN)
-
-    def test_installed_inactive_legacy_claude_keeps_provider_fetch(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            state_dir = Path(tmp) / "Installed"
-            state_dir.mkdir()
-            provider = MagicMock()
-            stderr = StringIO()
-            with (
-                patch(
-                    "gradus.__main__.RUNTIME_PATHS",
-                    SimpleNamespace(mode="installed", public_state_root=state_dir),
-                ),
-                patch(
-                    "gradus.__main__._legacy_claude_ownership",
-                    return_value=_LegacyClaudeOwnership.INACTIVE,
-                ),
-                patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
-                patch("gradus.__main__.read_prior_snapshot", return_value=None),
-                patch(
-                    "gradus.__main__.initialize_providers",
-                    return_value=([("Claude", provider)], []),
-                ),
-                patch(
-                    "gradus.__main__.fetch_provider_snapshot",
-                    return_value=ProviderSnapshot(name="Claude", ok=True, source="api"),
-                ) as fetch,
-                patch("gradus.__main__.set_headless"),
-                patch(
-                    "gradus.__main__._write_snapshot_versions",
-                    return_value=(True, True, True),
-                ),
-                patch("gradus.__main__.sys.stderr", stderr),
-            ):
-                result = _refresh_snapshot_once(tmp, None, False)
-
-            self.assertEqual(result, 0)
-            fetch.assert_called_once_with("Claude", provider, False)
-            self.assertIn("refresh: provider Claude started", stderr.getvalue())
 
     def test_refresh_is_explicit_single_flight_progress_visible_and_one_probe(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -2362,11 +2087,10 @@ class TestCredentialAwareRefresh(unittest.TestCase):
     def test_refresh_exits_zero_when_it_loses_the_write_race(self) -> None:
         """Losing to a concurrent writer is a successful run, not a failed job.
 
-        ``~/.launchd/scripts/gradus_snapshot.sh`` ``exec``s this command, so the
-        exit code goes straight to launchd. While ``write_snapshot`` reported a
-        stale skip as a plain success, the readback check downstream failed and
-        this path returned 1 -- launchd recorded a failure for a job that had
-        correctly declined to overwrite newer data with older.
+        The background producer's exit status is reported directly. While
+        ``write_snapshot`` reported a stale skip as a plain success, the
+        readback check downstream failed and this path returned 1 for a run
+        that had correctly declined to overwrite newer data with older.
         """
         with tempfile.TemporaryDirectory() as tmp:
             state_dir = Path(tmp) / ".state"
@@ -2488,92 +2212,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             self.assertIn("refresh: schema-v2 persistence failed", status)
             self.assertIn("refresh: failed", status)
             self.assertNotIn("raw token details", status)
-
-    def test_launchd_template_requires_repeatable_health_verification(self) -> None:
-        repo_root = Path(__file__).resolve().parents[1]
-        launchd_root = repo_root / "launchd"
-        wrapper_path = launchd_root / "gradus_snapshot.sh.in"
-        plist_path = launchd_root / "local.gradus-snapshot.plist.in"
-        wrapper = wrapper_path.read_text(encoding="utf-8")
-        plist_text = plist_path.read_text(encoding="utf-8")
-        plist = plistlib.loads(plist_path.read_bytes())
-
-        self.assertEqual(
-            wrapper.count("exec python3 -m gradus --refresh-snapshot"),
-            0,
-        )
-        self.assertIn(
-            'REPO_ROOT="${GRADUS_REPO_ROOT:-__GRADUS_REPO_ROOT__}"',
-            wrapper,
-        )
-        # `~/.local/bin` leads the PATH for Claude's stale-credential self-heal:
-        # it runs `claude` directly, which may be installed there. (Until
-        # 2026-10-06 it went through ~/.agent/bin/claude-headless, which also
-        # needed `uv` from that directory.)
-        # USER/LOGNAME are exported alongside it because Claude Code looks up its
-        # stored credential by account name and reports "Not logged in" without
-        # them -- launchd hands a user agent neither reliably. Both were missing
-        # until 2026-09-15, which is why Claude read offline every morning.
-        required_path = (
-            'export PATH="${HOME}/.local/bin'
-            ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"'
-        )
-        self.assertIn(required_path, wrapper)
-        self.assertIn('USER="${USER:-$(/usr/bin/id -un)}"', wrapper)
-        self.assertIn('LOGNAME="${LOGNAME:-${USER}}"', wrapper)
-        self.assertIn("export USER LOGNAME", wrapper)
-        self.assertLess(wrapper.index("export USER LOGNAME"), wrapper.index("GRADUS_PYTHON="))
-        self.assertIn(
-            'GRADUS_PYTHON="${GRADUS_PYTHON:-__GRADUS_PYTHON_PATH__}"',
-            wrapper,
-        )
-        self.assertIn('"${GRADUS_PYTHON}" -m gradus --refresh-snapshot', wrapper)
-        self.assertLess(wrapper.index(required_path), wrapper.index("GRADUS_PYTHON="))
-        self.assertNotIn('cd -- "$REPO_ROOT"', wrapper)
-        self.assertNotIn("--write-snapshot", wrapper)
-        self.assertNotIn("--write-snapshot", plist_text)
-
-        self.assertEqual(plist["Label"], "local.gradus-snapshot")
-        self.assertTrue(plist["RunAtLoad"])
-        self.assertEqual(plist["StartInterval"], 120)
-        # Standard, not Background: `Background` applies Darwin's aggressive
-        # I/O throttle, and this job is a 120s-cadence network refresher whose
-        # tightest bound is Copilot's 10s `gh auth token` subprocess. Measured
-        # 2026-08-27, every Copilot probe timeout landed during a load episode
-        # (57/71/40/39 against a 1.92 median). The sibling flight recorder omits
-        # the key for the same reason. Do not flip this back without evidence.
-        self.assertEqual(plist["ProcessType"], "Standard")
-        self.assertEqual(plist["ProgramArguments"], ["__GRADUS_WRAPPER_PATH__"])
-        self.assertEqual(plist["StandardOutPath"], "__GRADUS_STDOUT_PATH__")
-        self.assertEqual(plist["StandardErrorPath"], "__GRADUS_STDERR_PATH__")
-
-        for content in (wrapper, plist_text):
-            self.assertNotIn("/Users/", content)
-            self.assertNotIn("/home/", content)
-            self.assertNotIn("sessionKey", content)
-            self.assertNotIn("cf_clearance", content)
-            self.assertNotIn("Cookies.binarycookies", content)
-        self.assertIn("GradusCredentialBridge.app", wrapper)
-
-        readme = (repo_root / "README.md").read_text(encoding="utf-8")
-        self.assertIn("gradus --verify-refresh-health --duration 360", readme)
-
-        rendered = wrapper.replace(
-            "__GRADUS_REPO_ROOT__", "/Users/dave/Developer/Projects/gradus"
-        ).replace(
-            "__GRADUS_PYTHON_PATH__", "/Users/dave/Developer/Projects/gradus/.venv/bin/python3"
-        )
-        self.assertIn(
-            'REPO_ROOT="${GRADUS_REPO_ROOT:-/Users/dave/Developer/Projects/gradus}"',
-            rendered,
-        )
-        self.assertIn(
-            'GRADUS_PYTHON="${GRADUS_PYTHON:-'
-            '/Users/dave/Developer/Projects/gradus/.venv/bin/python3}"',
-            rendered,
-        )
-        self.assertIn('"${GRADUS_PYTHON}" -m gradus --refresh-snapshot', rendered)
-        self.assertNotIn("__GRADUS_", rendered)
 
 
 class TestRefreshHealthVerifier(unittest.TestCase):
@@ -2893,10 +2531,10 @@ class LoggingSetupTests(unittest.TestCase):
     """The log must be project-anchored, overridable, and safe to re-init."""
 
     def test_default_log_path_is_project_anchored_not_cwd_relative(self) -> None:
-        """`local.gradus-snapshot` runs from launchd with an uncontrolled cwd.
+        """The background producer can run with an uncontrolled cwd.
 
-        A relative `.logs/gradus.log` would land wherever the job happened to
-        start, which is both a self-containment violation and the one place
+        A relative `.logs/gradus.log` would land wherever the process happened
+        to start, which is both a self-containment violation and the one place
         nobody would look. Anchor to the package like SNAPSHOT_PATH does.
         """
         from gradus.__main__ import _LOG_PATH
@@ -3249,10 +2887,6 @@ class InstalledBankedProducerTests(unittest.TestCase):
                 patch("gradus.__main__.SNAPSHOT_V2_PATH", paths.snapshot_v2_path),
                 patch("gradus.__main__._setup_logging"),
                 patch(
-                    "gradus.__main__._legacy_claude_ownership",
-                    return_value=_LegacyClaudeOwnership.INACTIVE,
-                ),
-                patch(
                     "gradus.__main__.initialize_providers",
                     return_value=([("Codex", provider)], [provider]),
                 ),
@@ -3332,10 +2966,6 @@ class HistoryFailureRefreshTests(unittest.TestCase):
             patch("gradus.__main__.SNAPSHOT_PATH", paths.snapshot_path),
             patch("gradus.__main__.SNAPSHOT_V2_PATH", paths.snapshot_v2_path),
             patch(
-                "gradus.__main__._legacy_claude_ownership",
-                return_value=_LegacyClaudeOwnership.INACTIVE,
-            ),
-            patch(
                 "gradus.__main__.initialize_providers",
                 return_value=([("Codex", provider)], [provider]),
             ),
@@ -3399,7 +3029,7 @@ class HistoryFailureRefreshTests(unittest.TestCase):
 
 
 class RemovedOptionsTests(unittest.TestCase):
-    """Readers always show every provider on the launchd cadence."""
+    """Readers always show every provider on the producer cadence."""
 
     def test_providers_and_interval_flags_are_unknown(self) -> None:
         for argv in (

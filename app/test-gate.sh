@@ -91,7 +91,8 @@ COUNTING_LEG_REPORTERS=(
 # under the larger Swift Testing one without ever binding to the
 # reported/floor-checked total.
 #
-# The 2026-09-24 gate observed 130 SwiftPM and 1240 pytest tests. Their floors
+# The 2026-09-24 gate observed 130 SwiftPM tests, and a 2026-12-22 run 1191
+# pytest tests after the old background job was removed. Their floors
 # are sized just under those counts, rather than pinned exactly like index 6 --
 # GradusiOS-iPhone is a fixed scenario set, while these two grow on most
 # commits, and an exact floor there would make every added test a gate edit.
@@ -103,7 +104,7 @@ COUNTING_LEG_REPORTERS=(
 # `GradusMacUI` (index 3) is pinned exactly, like index 6: it is a fixed
 # scenario set (menu, required-iCloud, quit lifecycle), so losing one is a lost
 # behavior rather than ordinary churn.
-COUNTING_LEG_MINIMUMS=(127 1200 230 4 16 20 363 3 9 20 18 6 5 5 15 5 5 4 31 18)
+COUNTING_LEG_MINIMUMS=(127 1186 230 4 16 20 363 3 9 20 18 6 5 5 15 5 5 4 31 18)
 COUNTING_LEG_SOURCES=(
   "GradusKit"
   "../tests"
@@ -947,9 +948,6 @@ leg_hermetic_shell() {
 
   echo "==> Hermetic local iOS device install behavior tests"
   ./test-install-ios-local.sh || status=1
-
-  echo "==> Hermetic credential bridge install behavior tests"
-  ./test-install-credential-bridge.sh || status=1
 
   echo "==> Hermetic universal2 Gradus runtime build and relocation tests"
   bash ./test-build-gradus-runtime.sh || status=1

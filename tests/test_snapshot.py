@@ -28,131 +28,6 @@ NOW = datetime(2026, 3, 14, 8, 22, 30)
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLED_SNAPSHOT_SUFFIX = "Library/Application Support/Gradus/Installed/snapshot-v2.json"
-LEGACY_MIRROR_SUFFIX = "Library/Application Support/Gradus/snapshot-v2.json"
-
-
-class ProjectedLegacyClaudeTests(unittest.TestCase):
-    @staticmethod
-    def _entry(at: datetime) -> dict[str, object]:
-        return {
-            "name": "Claude",
-            "ok": True,
-            "error": None,
-            "windows": [
-                {
-                    "id": "five_hour",
-                    "percent_left": 64.5,
-                    "reset_iso": (at + timedelta(hours=2)).isoformat(),
-                    "window_hours": 5.0,
-                    "pace_delta": -0.125,
-                }
-            ],
-            "data": {"session_percent_left": 64.5, "primary_reset": "in 2h"},
-            "observed_at": (at - timedelta(seconds=40)).isoformat(),
-            "probe_attempted_at": (at - timedelta(seconds=20)).isoformat(),
-        }
-
-    @classmethod
-    def _payload(cls, at: datetime) -> dict[str, object]:
-        return {
-            "schema_version": 2,
-            "updated_at": at.isoformat(),
-            "providers": [cls._entry(at)],
-        }
-
-    def test_projected_legacy_claude_entry_is_exact_in_v1_and_v2(self) -> None:
-        legacy_at = NOW.replace(tzinfo=timezone.utc) - timedelta(seconds=30)
-        refresh_at = NOW.replace(tzinfo=timezone.utc)
-        expected = self._entry(legacy_at)
-        projected = snap.project_legacy_claude_entry(self._payload(legacy_at), refresh_at)
-        self.assertEqual(projected, expected)
-
-        healthy_network_fallback = _ps(
-            "Claude", True, data={"session_percent_left": 99, "primary_reset": "in 5h"}
-        )
-        for builder in (snap.build_snapshot_payload, snap.build_snapshot_v2_payload):
-            with self.subTest(builder=builder.__name__):
-                payload = builder(
-                    [healthy_network_fallback],
-                    refresh_at,
-                    projected_claude_entry=projected,
-                )
-                claude = next(entry for entry in payload["providers"] if entry["name"] == "Claude")
-                self.assertEqual(claude, expected)
-                self.assertEqual(payload["updated_at"], snap.local_iso(refresh_at))
-
-    def test_projected_legacy_claude_rejects_missing_malformed_duplicate_and_stale(self) -> None:
-        now = NOW.replace(tzinfo=timezone.utc)
-        fresh = self._payload(now - timedelta(seconds=30))
-        duplicate = copy.deepcopy(fresh)
-        duplicate["providers"].append(copy.deepcopy(duplicate["providers"][0]))
-        malformed_entry = copy.deepcopy(fresh)
-        malformed_entry["providers"][0]["error"] = "x" * 201
-        malformed_entry["providers"][0]["unexpected"] = True
-        cases = (
-            None,
-            {"schema_version": 1, "updated_at": now.isoformat(), "providers": []},
-            {**fresh, "updated_at": NOW.isoformat()},
-            {**fresh, "providers": []},
-            duplicate,
-            malformed_entry,
-            self._payload(now - timedelta(seconds=snap.STALE_THRESHOLD_SECONDS)),
-        )
-        for legacy in cases:
-            with self.subTest(legacy=legacy):
-                self.assertIsNone(snap.project_legacy_claude_entry(legacy, now))
-
-    def test_projected_legacy_stale_without_values_becomes_usage_unavailable(self) -> None:
-        legacy_at = NOW.replace(tzinfo=timezone.utc) - timedelta(seconds=30)
-        refresh_at = NOW.replace(tzinfo=timezone.utc)
-        payload = self._payload(legacy_at)
-        entry = payload["providers"][0]
-        entry.update(
-            {
-                "ok": False,
-                "error": snap.CLAUDE_STALE_CREDENTIAL_MESSAGE,
-                "windows": [],
-                "data": {"session_percent_left": 64.5},
-                "observed_at": None,
-            }
-        )
-
-        projected = snap.project_legacy_claude_entry(payload, refresh_at)
-
-        self.assertIsNotNone(projected)
-        self.assertEqual(projected["error"], snap.CLAUDE_USAGE_UNAVAILABLE_MESSAGE)
-        self.assertEqual(projected["windows"], [])
-        self.assertEqual(projected["data"], {})
-        self.assertIsNone(projected["observed_at"])
-
-    def test_projected_legacy_usage_unavailable_has_no_values(self) -> None:
-        payload = self._payload(NOW.replace(tzinfo=timezone.utc))
-        entry = payload["providers"][0]
-        entry.update(
-            {
-                "ok": False,
-                "error": snap.CLAUDE_USAGE_UNAVAILABLE_MESSAGE,
-                "windows": [],
-                "data": {"session_percent_left": 64.5},
-            }
-        )
-
-        projected = snap.project_legacy_claude_entry(payload, NOW.replace(tzinfo=timezone.utc))
-
-        self.assertIsNotNone(projected)
-        self.assertEqual(projected["error"], snap.CLAUDE_USAGE_UNAVAILABLE_MESSAGE)
-        self.assertEqual(projected["windows"], [])
-        self.assertEqual(projected["data"], {})
-        self.assertIsNone(projected["observed_at"])
-
-    def test_projected_legacy_claude_unavailable_entry_prevents_fallback(self) -> None:
-        now = NOW.replace(tzinfo=timezone.utc)
-        unavailable = snap.legacy_claude_unavailable_entry()
-        network = _ps("Claude", True, data={"session_percent_left": 99})
-        for builder in (snap.build_snapshot_payload, snap.build_snapshot_v2_payload):
-            payload = builder([network], now, projected_claude_entry=unavailable)
-            claude = next(entry for entry in payload["providers"] if entry["name"] == "Claude")
-            self.assertEqual(claude, unavailable)
 
 
 class InstalledSnapshotParityTests(unittest.TestCase):
@@ -189,9 +64,6 @@ class InstalledSnapshotParityTests(unittest.TestCase):
         source = self._text("app/GradusMac/GradusMacApp.swift")
 
         self.assertIn(f'"{INSTALLED_SNAPSHOT_SUFFIX}"', source)
-        # No silent legacy fallback: reading the rollback mirror would let a
-        # stale snapshot from the retired launchd job look like fresh data.
-        self.assertNotIn(f'"{LEGACY_MIRROR_SUFFIX}"', source)
 
     def test_refresh_agent_writes_the_installed_canonical_path(self) -> None:
         source = self._text("app/GradusRefreshAgent/RefreshAgent.swift")
@@ -200,22 +72,11 @@ class InstalledSnapshotParityTests(unittest.TestCase):
         self.assertIn('publicRoot.appending(path: "snapshot-v2.json")', source)
         self.assertNotIn("legacy", source.lower())
 
-    def test_publisher_watchdog_agrees_with_gradusmac(self) -> None:
-        from gradus import publisher_watchdog
-
-        snapshot = publisher_watchdog.PUBLISHER_SNAPSHOT
-        evidence = publisher_watchdog.PUBLISHER_EVIDENCE
-
-        self.assertTrue(str(snapshot).endswith(INSTALLED_SNAPSHOT_SUFFIX), snapshot)
-        self.assertEqual(evidence.parent, snapshot.parent)
-
-    def test_installed_pipeline_names_no_checkout_venv_wrapper_or_legacy_job(self) -> None:
+    def test_installed_pipeline_names_no_checkout_or_venv(self) -> None:
         """The installed pipeline is bundle-relative; nothing points at a checkout."""
         forbidden = (
             "/Developer/Projects/gradus",
             ".venv",
-            "gradus_snapshot.sh",
-            "local.gradus-snapshot",
         )
         for relative in (
             "app/GradusRefreshAgent/RefreshAgent.swift",
@@ -246,21 +107,17 @@ class RuntimePathPolicyTests(unittest.TestCase):
                 paths.private_cache_root,
                 root / "Application Support" / "Gradus" / "Private" / ".cache",
             )
-            self.assertIsNone(paths.legacy_snapshot_v2_mirror)
             public_text = str(paths.public_state_root)
             for forbidden in (".state", "/.cache", "/.venv"):
                 self.assertNotIn(forbidden, public_text)
             self.assertNotEqual(paths.public_state_root, paths.private_cache_root)
             self.assertEqual(paths.refresh_lock_path.parent, paths.public_state_root)
 
-    def test_source_legacy_mirror_and_installed_canonical_do_not_alias(self) -> None:
+    def test_source_and_installed_canonical_do_not_alias(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             app_support = root / "Application Support" / "Gradus"
-            source = source_runtime_paths(
-                project_root=root / "checkout",
-                application_support_root=app_support,
-            )
+            source = source_runtime_paths(project_root=root / "checkout")
             installed = installed_runtime_paths(
                 application_support_root=app_support,
                 logs_root=root / "logs",
@@ -268,17 +125,7 @@ class RuntimePathPolicyTests(unittest.TestCase):
 
             self.assertEqual(source.mode, SOURCE_MODE)
             self.assertEqual(source.public_state_root, root / "checkout" / ".state")
-            self.assertEqual(source.legacy_snapshot_v2_mirror, app_support / "snapshot-v2.json")
-            self.assertEqual(
-                len(
-                    {
-                        source.snapshot_v2_path,
-                        source.legacy_snapshot_v2_mirror,
-                        installed.snapshot_v2_path,
-                    }
-                ),
-                3,
-            )
+            self.assertNotEqual(source.snapshot_v2_path, installed.snapshot_v2_path)
             self.assertNotEqual(source.refresh_lock_path, installed.refresh_lock_path)
 
     def test_bundled_agent_contract_requires_exact_installed_marker(self) -> None:
@@ -1800,21 +1647,17 @@ class TestAtomicWrite(unittest.TestCase):
             self.assertIs(snap.write_snapshot(older, path), snap.SnapshotWrite.SKIPPED_STALE)
             self.assertEqual(snap.read_prior_snapshot(path), newer)
 
-    def test_schema_v2_write_mirrors_the_credential_free_app_copy(self) -> None:
+    def test_schema_v2_write_touches_only_the_given_path(self) -> None:
+        self.assertFalse(hasattr(snap, "MAC_APP_SNAPSHOT_V2_PATH"))
         payload = snap.build_snapshot_v2_payload([], NOW)
         with tempfile.TemporaryDirectory() as tmpdir:
-            source = Path(tmpdir) / ".state" / "snapshot-v2.json"
-            mirror = (
-                Path(tmpdir) / "Library" / "Application Support" / "Gradus" / "snapshot-v2.json"
-            )
-            with (
-                patch.object(snap, "SNAPSHOT_V2_PATH", source),
-                patch.object(snap, "MAC_APP_SNAPSHOT_V2_PATH", mirror),
-            ):
+            root = Path(tmpdir)
+            source = root / ".state" / "snapshot-v2.json"
+            with patch.object(snap, "SNAPSHOT_V2_PATH", source):
                 self.assertIs(snap.write_snapshot(payload, source), snap.SnapshotWrite.WRITTEN)
 
             self.assertEqual(snap.read_prior_snapshot(source), payload)
-            self.assertEqual(snap.read_prior_snapshot(mirror), payload)
+            self.assertFalse((root / "Library").exists())
 
     def test_untrusted_incoming_timestamp_preserves_valid_current_snapshot(self) -> None:
         """Invalid incoming timestamps cannot replace a valid current payload."""

@@ -47,7 +47,6 @@ def test_vulture_configuration_lives_in_pyproject() -> None:
     assert config["min_confidence"] == 80
     assert "gradus" in config["paths"]
     assert "tests" in config["paths"]
-    assert "launchd" in config["paths"]
     # `app/build/` vendors a CPython framework for the single-bundle runtime;
     # scanning it takes 40s and reports only CPython's own test corpus.
     assert "*/build/*" in config["exclude"]

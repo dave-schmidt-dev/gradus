@@ -183,11 +183,8 @@ final class PublishPipeline {
     /// The one canonical installed-mode snapshot, shared with the refresh
     /// agent (`AgentPaths.installed`), the frozen runtime, and `--json`
     /// (`gradus.paths.installed_runtime_paths`). Deliberately no fallback to
-    /// the legacy `Gradus/snapshot-v2.json` mirror: that file is kept only so a
-    /// rollback to the old launchd job has somewhere to write, and silently
-    /// reading it would let a stale legacy snapshot masquerade as a fresh one
-    /// while the agent is failing. An empty Installed directory is the honest
-    /// answer, and the setup/health UI is what explains it.
+    /// any other file: an empty Installed directory is the honest answer while
+    /// the agent is failing, and the setup/health UI explains it.
     /// `nonisolated` so the one construction site stays the one construction
     /// site: the background-agent UI needs the same directory, and the only
     /// alternative to reading it from here is a second `NSHomeDirectory()`.

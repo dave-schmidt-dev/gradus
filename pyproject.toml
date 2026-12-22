@@ -48,7 +48,7 @@ python_files = ["test_*.py", "*-tests.py", "test-*.py"]
 # finding. `app/build/` holds a vendored CPython framework for the single-bundle
 # runtime; scanning it costs 40s and reports only CPython's own test corpus.
 [tool.vulture]
-paths = ["gradus", "tests", "launchd", "app", ".release"]
+paths = ["gradus", "tests", "app", ".release"]
 min_confidence = 80
 ignore_names = ["self_inner"]
 exclude = ["*/build/*", "*/.venv/*", "*/DerivedData/*", "*/node_modules/*"]

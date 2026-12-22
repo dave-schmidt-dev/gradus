@@ -68,8 +68,8 @@ def test_no_leg_exceeds_the_release_tool_pattern_limit() -> None:
     assert not over
 
 
-def test_pytest_leg_covers_hook_config_fixtures_launchd_and_xcschemes() -> None:
-    """The pytest leg must hash hook, lint, launchd, fixture, and scheme inputs it tests."""
+def test_pytest_leg_covers_hook_config_fixtures_and_xcschemes() -> None:
+    """The pytest leg must hash hook, lint, fixture, and scheme inputs it tests."""
     tracked = _tracked_files()
     gate_legs = _load_gate_legs()
     pytest_covered = _matched_tracked(gate_legs["legs"]["pytest"]["inputs"], tracked)
@@ -81,12 +81,6 @@ def test_pytest_leg_covers_hook_config_fixtures_launchd_and_xcschemes() -> None:
     }
     assert required_literal <= tracked
     assert required_literal <= pytest_covered
-
-    launchd_python = {
-        path for path in tracked if path.startswith("launchd/lib/") and path.endswith(".py")
-    }
-    assert launchd_python, "expected tracked Python helpers under launchd/lib/"
-    assert launchd_python <= pytest_covered
 
     fixtures = {path for path in tracked if path.startswith("tests/fixtures/")}
     assert "tests/fixtures/gradus_ios_crash.ips" in fixtures
