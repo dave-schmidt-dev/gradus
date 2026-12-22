@@ -85,7 +85,8 @@ private final class DiagnosticsAdmissions: @unchecked Sendable {
 }
 
 /// Immutable SDK reference plus lock-owned counter/terminal state. This handle performs
-/// bounded synchronous admission only; its unchecked Sendable invariant excludes disk I/O.
+/// bounded synchronous admission only (a few milliseconds at worst); its unchecked
+/// Sendable invariant excludes disk I/O.
 public final class GradusDiagnosticsOperation: @unchecked Sendable {
     public let operationID = UUID()
     private let logger: DiagnosticsLogger?
@@ -142,7 +143,7 @@ public final class GradusDiagnosticsOperation: @unchecked Sendable {
             admissions.capture(nil)
             return
         }
-        admissions.capture(logger.record(event))
+        admissions.capture(recordRetrying(event, logger: logger))
     }
 
     private func diagnosticsEvent(attempt: Int,
@@ -168,6 +169,20 @@ public final class GradusDiagnosticsOperation: @unchecked Sendable {
         return try? DiagnosticEvent(severity: severity, kind: kind, attributes: attributes,
                                     operationID: operationID, component: component)
     }
+}
+
+/// The SDK never waits for its lock: it reports `queueFull` whenever its writer
+/// holds it for an instant, which would silently drop a sync outcome. Retry for
+/// at most a few milliseconds. A queue that is really full still refuses.
+private func recordRetrying(_ event: DiagnosticEvent, logger: DiagnosticsLogger) -> AdmissionResult {
+    for _ in 0 ..< 20 {
+        let result = logger.record(event)
+        if result != .queueFull {
+            return result
+        }
+        usleep(100)
+    }
+    return logger.record(event)
 }
 
 private func diagnosticsErrorAttributes(_ error: Error) -> [Attribute] {
@@ -322,7 +337,7 @@ public actor GradusDiagnostics {
             admissions.capture(nil)
             return
         }
-        admissions.capture(logger.record(event))
+        admissions.capture(recordRetrying(event, logger: logger))
     }
 
     /// Admission is not persistence; callers can inspect loss, capacity, uncertainty and trust.

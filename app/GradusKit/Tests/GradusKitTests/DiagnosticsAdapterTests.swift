@@ -277,3 +277,21 @@ private final class DiagnosticsWarningCounter: @unchecked Sendable {
     #expect(events.allSatisfy { ($0["attributes"] as? [String: Any])?["error_domain"] == nil })
     _ = await adapter.shutdown()
 }
+
+/// The SDK refuses an event outright if its writer holds the lock at that
+/// instant. Back-to-back events must survive that, not just widely spaced ones.
+@Test func diagnosticsBackToBackEventsSurviveWriterContention() async throws {
+    let root = try diagnosticsRoot()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let adapter = try GradusDiagnostics(configuration: diagnosticsConfiguration(root, segmentBytes: 262_144))
+    // 120 events fit the 128-event queue, so any refusal here is contention.
+    for _ in 0 ..< 60 {
+        let operation = await adapter.operation(.fetch)
+        operation.attempt()
+        operation.finish(.success)
+    }
+    #expect(await adapter.flush() == .persisted)
+    #expect(await adapter.refusedAdmissions == 0)
+    #expect(try diagnosticsEvents(root).count == 120)
+    _ = await adapter.shutdown()
+}
