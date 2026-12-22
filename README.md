@@ -987,9 +987,10 @@ uv run pre-commit install   # installs the pre-commit and pre-push hooks
   those six Mac images after a reviewed visual change, run
   `bash app/scripts/record-mac-settings-snapshots.sh`; it validates the staged
   capture before copying the named files and protects the seven older Mac PNGs.
-  Its three UI legs each take the machine-wide `apple-ui-test-lock` themselves,
-  and that lock is not re-entrant, so launching the gate underneath an outer
-  hold hangs those legs on a lock their own ancestor owns.
+  Its three UI legs each take `apple-ui-test-lock` themselves: the Mac leg takes
+  the whole machine and each simulator leg takes only its own simulator. That
+  lock is not re-entrant, so launching the gate underneath an outer hold hangs
+  those legs on a lock their own ancestor owns.
 
 Config lives in `.pre-commit-config.yaml`, with SwiftFormat policy in
 `.swiftformat`, Swift source scope and generated directory exclusions in

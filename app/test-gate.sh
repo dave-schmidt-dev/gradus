@@ -1234,7 +1234,8 @@ leg_ios_ipad_ui() {
   LEG_RAN=1
   ensure_ipad_simulator || return $?
   echo "==> xcodebuild test — GradusiOS UI tests ($ipad_udid / iOS $SIM_OS_VERSION simulator)"
-  assert_counting_leg "GradusiOS-iPad" gate_ui_test_lock --label "GradusiOS UI tests ($ipad_udid)" xcodebuild test \
+  assert_counting_leg "GradusiOS-iPad" gate_ui_test_lock --label "GradusiOS UI tests ($ipad_udid)" \
+    --simulator-udid "$ipad_udid" xcodebuild test \
     -collect-test-diagnostics never \
     -project Gradus.xcodeproj \
     -derivedDataPath "$derived_data_dir" \
@@ -1249,7 +1250,8 @@ leg_ios_ui() {
   ensure_iphone_simulator || return $?
   reset_simulator_ui_session_for_iphone || return $?
   echo "==> xcodebuild test — GradusiOSUITests target (iPhone 16 / iOS $SIM_OS_VERSION simulator)"
-  assert_counting_leg "GradusiOSUI" gate_ui_test_lock --label "GradusiOSUITests" xcodebuild test \
+  assert_counting_leg "GradusiOSUI" gate_ui_test_lock --label "GradusiOSUITests" \
+    --simulator-udid "$sim_udid" xcodebuild test \
     -collect-test-diagnostics never \
     -project Gradus.xcodeproj \
     -derivedDataPath "$derived_data_dir" \
@@ -1310,9 +1312,10 @@ gate_main() {
 
   PINNED_XCODE_VERSION="$(cat .xcode-version)"
   PINNED_MACOS_VERSION_PATH="$GATE_SCRIPT_DIR/.macos-version"
-  # In the milestone gate three legs take this machine-wide lock -- GradusMacUI
-  # and both simulator UI legs; headless and release modes omit all three and
-  # never touch it. The two simulator legs take it through simctl_gate_lib.sh's
+  # In the milestone gate three legs take this lock: GradusMacUI takes it
+  # exclusively, and each simulator UI leg takes only its own simulator's lane,
+  # so other projects' simulators can run alongside. Headless and release modes
+  # omit all three and never touch it. The two simulator legs take it through simctl_gate_lib.sh's
   # `gate_ui_test_lock`, which also deletes the XCTestDevices clones xcodebuild
   # creates for them; GradusMacUI calls the binary directly because a macOS UI
   # test runs on the host and produces no simulator clone for that wrapper to
