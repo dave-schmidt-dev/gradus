@@ -125,7 +125,9 @@ def _badges(snapshot: ProviderSnapshot, name: str, now: datetime) -> tuple[tuple
             text = f"offline {age_str}"
         badges.append((text, "text.yellow"))
     cached_badge = (
-        ui._cached_badge_text(snapshot, now) if "cached" in snapshot.source.lower() else None
+        ui._cached_badge_text(snapshot, now)
+        if "cached" in snapshot.source.lower() and not snapshot.cached_since
+        else None
     )
     if cached_badge:
         badges.append((cached_badge, ui.ACCENT_STYLES.get(name, "accent.gemini")))
@@ -446,6 +448,7 @@ class _NowDashboard:
         refresh_failed: bool,
         fix_actions: dict[str, tuple[str, str, str]] | None,
         sort_option: str,
+        height: int | None,
     ) -> None:
         self.snapshots = snapshots
         self.updated_at = updated_at
@@ -455,6 +458,7 @@ class _NowDashboard:
         self.refresh_failed = refresh_failed
         self.fix_actions = fix_actions
         self.sort_option = sort_option
+        self.height = height
         self.sections = _prepare_sections(snapshots, updated_at, sort_option, fix_actions)
 
     def _fit_lines(self, width: int, height: int | None) -> tuple[list[Text], bool]:
@@ -499,7 +503,8 @@ class _NowDashboard:
             ),
         )
         footer = build_footer(_footer_keys(self.sort_option, self.fix_actions, width), width=width)
-        height = options.height
+        # Rich clears options.height inside a full-screen Live, so the live loop passes it.
+        height = self.height if self.height is not None else options.height
         body, spaced = self._fit_lines(width, height)
         gap = [Text("")] if spaced else []
         final: list[RenderableType] = [header, *gap, *body, *gap, footer]
@@ -518,8 +523,9 @@ def build_dashboard(
     refresh_failed: bool = False,
     fix_actions: dict[str, tuple[str, str, str]] | None = None,
     sort_option: str = "input",
+    height: int | None = None,
 ) -> _NowDashboard:
-    """Build the full Now dashboard as a renderable sized at render time."""
+    """Build the Now dashboard; ``height`` is the terminal rows a live screen must fit in."""
     return _NowDashboard(
         ui.merge_mistral_snapshots(snapshots),
         updated_at,
@@ -529,4 +535,5 @@ def build_dashboard(
         refresh_failed=refresh_failed,
         fix_actions=fix_actions,
         sort_option=sort_option,
+        height=height,
     )

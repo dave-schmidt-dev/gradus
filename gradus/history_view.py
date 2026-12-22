@@ -506,5 +506,5 @@ def build_history_view(
         fkeys = [("↑↓", "row"), ("←→", "time"), ("z", short), ("t", "Now"), ("q", "quit")]
     else:
         fkeys = [("↑↓←→", "nav"), ("z", short), ("t", "Now"), ("q", "quit")]
-    lines.append(build_footer(fkeys, width=width))
-    return Group(*lines)
+    footer = build_footer(fkeys, width=width)
+    return Group(*lines[: max(0, height - 1)], footer)

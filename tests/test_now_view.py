@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from io import StringIO
 
 from rich.console import Console
+from rich.live import Live
 
 from gradus.now_view import build_dashboard
 from gradus.providers import ProviderSnapshot
@@ -395,7 +396,6 @@ class NowListBehaviorTests(unittest.TestCase):
         self.assertIn("offline 3m", output)
         self.assertIn("rate limited; cached 14m", output)
         self.assertIn("retrying; cached 14m", output)
-        self.assertIn("cached 3m", output)
         self.assertIn("│ offline 3m", output)
         self.assertIn("│ rate limited; cached 14m", output)
         cached_only = ProviderSnapshot(
@@ -530,6 +530,28 @@ class NowListBehaviorTests(unittest.TestCase):
         dashboard = build_dashboard([_codex()], NOW, 300, refresh_failed=True)
         self.assertIn("refresh failed · 08:22 · 5m ago", _capture(dashboard, width=100))
         self.assertIn("refresh failed", _capture(dashboard, width=50).splitlines()[0])
+
+    def test_live_screen_fits_a_short_terminal(self) -> None:
+        console = Console(file=StringIO(), theme=THEME, force_terminal=True, width=80, height=9)
+        dashboard = build_dashboard([_codex(), _claude()], NOW, 0, height=9)
+        with Live(dashboard, console=console, screen=True, auto_refresh=False) as live:
+            rows = console.render_lines(live.get_renderable(), console.options, pad=False)
+            screen = "".join(segment.text for row in rows for segment in row)
+            live.refresh()
+        self.assertIn("├─ Claude", screen)
+        self.assertIn("q quit", re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", console.file.getvalue()))
+
+    def test_cached_provider_shows_one_age(self) -> None:
+        cached = ProviderSnapshot(
+            name="Codex",
+            ok=True,
+            source="snapshot (cached)",
+            data=_codex().data,
+            cached_since=NOW - timedelta(minutes=7),
+        )
+        output = _capture(build_dashboard([cached], NOW, 0), width=100)
+        self.assertIn("offline 7m", output)
+        self.assertNotIn("cached 7m", output)
 
     def test_narrow_footer_keeps_quit(self) -> None:
         output = _capture(build_dashboard([_codex()], NOW, 57, sort_option="urgent"), width=40)

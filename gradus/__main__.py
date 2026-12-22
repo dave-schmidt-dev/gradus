@@ -1971,13 +1971,14 @@ def main() -> int:
                                 refresh_failed=refresh_failed,
                                 fix_actions=fix_actions,
                                 sort_option=sort_option,
+                                height=console.height,
                             )
                         live.update(view)
                         live.refresh()
                         sleep_until = deadline - remaining + 1
                         wait_time = max(0.0, sleep_until - time.monotonic())
                         loading_history = history_active and history_future is not None
-                        poll_wait = min(wait_time, 0.12) if loading_history else wait_time
+                        poll_wait = 0.12 if loading_history else wait_time
                         if sys.stdin.isatty():
                             readable, _, _ = select.select([sys.stdin], [], [], poll_wait)
                             if readable:
@@ -2055,6 +2056,7 @@ def main() -> int:
                                     update_elapsed=refresh_elapsed,
                                     fix_actions=fix_actions,
                                     sort_option=sort_option,
+                                    height=console.height,
                                 )
                             live.update(view)
                             live.refresh()

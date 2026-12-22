@@ -547,3 +547,15 @@ def test_short_window_says_which_rows_are_showing() -> None:
     tall = _capture(build_history_view(series, "ok", BASE_TIME, width=80, height=40), width=80)
     assert " of 12" in short
     assert " of 12" not in tall
+
+
+@pytest.mark.parametrize(
+    "width,status", [(100, "ok"), (60, "ok"), (60, "corrupt"), (34, "corrupt")]
+)
+def test_very_short_window_keeps_the_footer(width: int, status: str) -> None:
+    series = _twelve_row_seven_day_series()
+    for height in range(3, 13):
+        view = build_history_view(series, status, BASE_TIME, width=width, height=height)
+        lines = _capture(view, width=width).rstrip("\n").splitlines()
+        assert len(lines) <= height
+        assert "q quit" in lines[-1]
