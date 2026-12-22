@@ -177,7 +177,10 @@ final class DensityLayoutXCUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 10), "The seeded cached provider did not render")
         let dashboardScrollView = app.scrollViews.firstMatch
         XCTAssertTrue(dashboardScrollView.waitForExistence(timeout: 5), "Dashboard scroll view did not render")
-        dashboardScrollView.swipeDown()
+        // A plain swipeDown() can stop short of the distance that starts a refresh.
+        let pullStart = dashboardScrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.1))
+        let pullEnd = dashboardScrollView.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9))
+        pullStart.press(forDuration: 0.1, thenDragTo: pullEnd, withVelocity: .slow, thenHoldForDuration: 0.3)
 
         let failedStatus = app.staticTexts.matching(
             NSPredicate(format: "label CONTAINS %@", "Couldn't refresh.")
