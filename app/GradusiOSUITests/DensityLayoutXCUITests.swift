@@ -31,6 +31,11 @@ final class DensityLayoutXCUITests: XCTestCase {
         publishedAt: Date = Date(),
         source: SyncSource? = nil
     ) throws -> String {
+        /// Relative dates: a fixed reset passes, and the row then says so
+        /// instead of showing its percentage.
+        func iso(_ date: Date) -> String {
+            ISO8601DateFormatter().string(from: date)
+        }
         let providers = [
             ProviderStatus(
                 providerName: "opencode",
@@ -39,21 +44,21 @@ final class DensityLayoutXCUITests: XCTestCase {
                 errorMessage: nil,
                 windows: [
                     ProviderWindow(
-                        id: "five_hour", percentLeft: 100, resetISO: "2026-08-08T05:00:00-04:00",
+                        id: "five_hour", percentLeft: 100, resetISO: iso(Date().addingTimeInterval(2 * 3600)),
                         windowHours: 5, paceDelta: 0.30
                     ),
                     ProviderWindow(
-                        id: "weekly", percentLeft: 61, resetISO: "2026-08-08T20:00:00-04:00",
+                        id: "weekly", percentLeft: 61, resetISO: iso(Date().addingTimeInterval(5 * 86400)),
                         windowHours: 168, paceDelta: -0.12
                     ),
                     ProviderWindow(
-                        id: "monthly", percentLeft: 7, resetISO: "2026-08-23T21:30:00-04:00",
+                        id: "monthly", percentLeft: 7, resetISO: iso(Date().addingTimeInterval(20 * 86400)),
                         windowHours: 720, paceDelta: -0.42
                     )
                 ],
                 data: [:],
-                observedAt: "2026-08-02T19:59:30-04:00",
-                snapshotUpdatedAt: "2026-08-02T20:00:00-04:00",
+                observedAt: iso(publishedAt),
+                snapshotUpdatedAt: iso(publishedAt),
                 publishedAt: publishedAt,
                 syncSource: source
             ),
@@ -64,13 +69,13 @@ final class DensityLayoutXCUITests: XCTestCase {
                 errorMessage: nil,
                 windows: [
                     ProviderWindow(
-                        id: "weekly", percentLeft: 76, resetISO: "2026-08-08T09:19:00-04:00",
+                        id: "weekly", percentLeft: 76, resetISO: iso(Date().addingTimeInterval(5 * 86400)),
                         windowHours: 168, paceDelta: -0.05
                     )
                 ],
                 data: [:],
-                observedAt: "2026-08-02T19:59:30-04:00",
-                snapshotUpdatedAt: "2026-08-02T20:00:00-04:00",
+                observedAt: iso(publishedAt),
+                snapshotUpdatedAt: iso(publishedAt),
                 publishedAt: publishedAt,
                 syncSource: source
             )
