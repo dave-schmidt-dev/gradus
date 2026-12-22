@@ -152,7 +152,7 @@ Before candidate upload:
    comparison required:
 
    ```bash
-   ~/Documents/Projects/apple_developer/integrations/cloudkit-producer-check \
+   ~/Developer/Projects/apple_developer/integrations/cloudkit-producer-check \
      --container iCloud.com.zerodelta.gradus --team 4CJ49V6QHW \
      --app-ledger .release-state/cloudkit-ledger.log
    ```

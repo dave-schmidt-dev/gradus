@@ -43,4 +43,4 @@ status remains encoded by the signal palette and the expected-pace marker.
 - Source: `Zero Delta Design System.zip` supplied by David Schmidt
 - Archive SHA-256: `e3c1ae9e93157516c5cf90150612973afbe524150600e0ebf73b8ebfb40ab0c8`
 - Extracted entries: 143 files
-- Shared copy: `/Users/dave/Documents/Projects/apple_developer/design-system/zero-delta/`
+- Shared copy: `/Users/dave/Developer/Projects/apple_developer/design-system/zero-delta/`
