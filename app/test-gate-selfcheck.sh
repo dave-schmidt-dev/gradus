@@ -1427,7 +1427,7 @@ mkdir -p "$static_scope_root/app" "$static_scope_root/scripts"
 cp "$PROJECT_ROOT/scripts/check-static-tool-versions.sh" "$static_scope_root/scripts/"
 git -C "$static_scope_root" init -q
 git -C "$static_scope_root" -c user.email=gate@example.invalid -c user.name=gate \
-  commit -q --allow-empty -m "static scope base"
+  -c commit.gpgsign=false commit -q --allow-empty -m "static scope base"
 printf 'let staticScopeFixture = 0\n' >"$static_scope_root/app/StaticScopeFixture.swift"
 run_scoped_static_checks() {
   env PATH="$fake_static_bin:/usr/bin:/bin" GRADUS_STATIC_BASE=HEAD \
@@ -1575,6 +1575,76 @@ for expected_gate_status in 0 7; do
      "$(cat "$gate_entry_stream_log")" == "$expected_stream_content" ]] ||
     fail "gate_entry --headless stream lacked exact body and single cleanup marker for status $expected_gate_status"
 done
+
+# CrashReporter DialogType restoration: delete the key on exit unless the
+# prior value was explicit and not `none`, so a killed or overlapping run
+# cannot leave crash dialogs suppressed forever.
+run_crash_dialog_case() {
+  local case_name="$1" initial_mode="$2" expected_mode="$3"
+  local state_file="$diagnostic_test_root/crash-dialog-$case_name.state"
+  rm -f "$state_file"
+  if [[ "$initial_mode" != "<unset>" ]]; then
+    printf '%s\n' "$initial_mode" >"$state_file"
+  fi
+  (
+    defaults() {
+      local op="$1" domain="$2" key="$3" value="${4:-}"
+      [[ "$domain" == "com.apple.CrashReporter" && "$key" == "DialogType" ]] || return 99
+      case "$op" in
+        read)
+          [[ -f "$state_file" ]] || return 1
+          cat "$state_file"
+          ;;
+        write)
+          printf '%s\n' "$value" >"$state_file"
+          ;;
+        delete)
+          rm -f "$state_file"
+          ;;
+        *)
+          return 99
+          ;;
+      esac
+    }
+    prior_dialog_type=""
+    crash_dialog_changed=0
+    suppress_crash_reporter_dialog
+    [[ -f "$state_file" && "$(cat "$state_file")" == "none" ]] || exit 11
+    restore_crash_reporter_dialog
+    [[ "$crash_dialog_changed" -eq 0 ]] || exit 12
+  ) || {
+    fail "crash dialog case '$case_name' failed during suppress/restore"
+    return
+  }
+  if [[ "$expected_mode" == "<unset>" ]]; then
+    [[ ! -e "$state_file" ]] ||
+      fail "crash dialog case '$case_name' left DialogType='$(cat "$state_file")' instead of deleting it"
+  else
+    [[ -f "$state_file" && "$(cat "$state_file")" == "$expected_mode" ]] ||
+      fail "crash dialog case '$case_name' did not restore DialogType='$expected_mode'"
+  fi
+}
+
+run_crash_dialog_case prior-unset "<unset>" "<unset>"
+run_crash_dialog_case prior-none "none" "<unset>"
+run_crash_dialog_case prior-crashreport "crashreport" "crashreport"
+
+# Restoring when the gate never changed the preference must be a no-op.
+unchanged_dialog_state="$diagnostic_test_root/crash-dialog-unchanged.state"
+printf 'crashreport\n' >"$unchanged_dialog_state"
+(
+  defaults() { return 99; }
+  prior_dialog_type=""
+  crash_dialog_changed=0
+  restore_crash_reporter_dialog
+) || fail "restore_crash_reporter_dialog called defaults when crash_dialog_changed=0"
+[[ "$(cat "$unchanged_dialog_state")" == "crashreport" ]] ||
+  fail "restore_crash_reporter_dialog mutated state when crash_dialog_changed=0"
+
+grep -Fq 'suppress_crash_reporter_dialog' "$GATE_SCRIPT" ||
+  fail "test-gate.sh does not call suppress_crash_reporter_dialog"
+grep -Fq 'restore_crash_reporter_dialog' "$GATE_SCRIPT" ||
+  fail "test-gate.sh EXIT trap does not call restore_crash_reporter_dialog"
 
 if [[ "$failure_count" -ne 0 ]]; then
   echo "FAIL: $failure_count test-gate self-check failure(s)" >&2

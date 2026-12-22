@@ -38,6 +38,35 @@ fi
 
 export GRADUS_STATIC_BASE="$base"
 
+# The gate tests the working folder. pre-commit stashes unstaged edits before
+# running this hook, leaving HEAD plus staged changes and untracked files;
+# direct invocations also see unstaged edits. Refuse to validate anything other
+# than clean HEAD unless explicitly overridden.
+dirty_status="$(git status --porcelain)"
+if [[ -n "$dirty_status" ]]; then
+  if [[ "${GRADUS_GATE_ALLOW_DIRTY:-}" == "1" ]]; then
+    echo "WARNING: GRADUS_GATE_ALLOW_DIRTY=1 set; continuing with dirty working tree:" >&2
+    printf '%s\n' "$dirty_status" >&2
+  else
+    echo "FAIL: pre-push full gate requires a clean working tree (set GRADUS_GATE_ALLOW_DIRTY=1 to override):" >&2
+    printf '%s\n' "$dirty_status" >&2
+    exit 2
+  fi
+fi
+
+if [[ -n "${PRE_COMMIT_TO_REF:-}" ]]; then
+  head_commit="$(git rev-parse --verify 'HEAD^{commit}')"
+  to_ref_commit="$(git rev-parse --verify --quiet "${PRE_COMMIT_TO_REF}^{commit}" 2>/dev/null || true)"
+  if [[ -z "$to_ref_commit" || "$to_ref_commit" != "$head_commit" ]]; then
+    if [[ "${GRADUS_GATE_ALLOW_DIRTY:-}" == "1" ]]; then
+      echo "WARNING: GRADUS_GATE_ALLOW_DIRTY=1 set; continuing although PRE_COMMIT_TO_REF=$PRE_COMMIT_TO_REF (${to_ref_commit:-unresolvable}) does not match HEAD ($head_commit)" >&2
+    else
+      echo "FAIL: pre-push full gate tests HEAD ($head_commit), but PRE_COMMIT_TO_REF=$PRE_COMMIT_TO_REF (${to_ref_commit:-unresolvable}) is not HEAD (set GRADUS_GATE_ALLOW_DIRTY=1 to override)" >&2
+      exit 2
+    fi
+  fi
+fi
+
 "$SCRIPT_DIR/sweep-gradus-gate-simulators.sh"
 
 progress_device="${GRADUS_PROGRESS_DEVICE:-}"

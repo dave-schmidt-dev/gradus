@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -118,8 +119,40 @@ def isolated_gate_env(tmp_path: Path) -> dict[str, Any]:
         capture_output=True,
     )
 
-    # Initial commit
+    # Initial commit: include the fake gate and wrapper scripts so the working
+    # tree starts clean, matching a real checkout.
     (repo / "tracked.txt").write_text("initial")
+
+    # Fake app/test-gate.sh
+    receipt = tmp_path / "receipt.txt"
+    app_dir = repo / "app"
+    app_dir.mkdir(parents=True, exist_ok=True)
+    gate_script = app_dir / "test-gate.sh"
+    gate_script.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -eu\n"
+        'echo "GATE_PROGRESS: started"\n'
+        f'echo "GATE_CALLED: GRADUS_STATIC_BASE=${{GRADUS_STATIC_BASE:-<unset>}}" >> "{receipt}"\n'
+        f'printf "GATE_ARGS: %s\\n" "$*" >> "{receipt}"\n'
+        'exit "${FAKE_GATE_EXIT:-0}"\n'
+    )
+    gate_script.chmod(0o755)
+
+    # Copy wrapper into repo
+    scripts_dir = repo / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    wrapper_copy = scripts_dir / "pre-push-full-gate.sh"
+    shutil.copy2(WRAPPER, wrapper_copy)
+    wrapper_copy.chmod(0o755)
+    fake_sweep = scripts_dir / "sweep-gradus-gate-simulators.sh"
+    fake_sweep.write_text(
+        "#!/usr/bin/env bash\n"
+        "set -eu\n"
+        f'echo "SWEEP_CALLED" >> "{receipt}"\n'
+        'exit "${FAKE_SWEEP_EXIT:-0}"\n'
+    )
+    fake_sweep.chmod(0o755)
+
     subprocess.run(["git", "add", "."], cwd=repo, env=git_env, check=True, capture_output=True)
     subprocess.run(
         ["git", "commit", "-m", "initial commit"],
@@ -163,21 +196,6 @@ def isolated_gate_env(tmp_path: Path) -> dict[str, Any]:
         capture_output=True,
     )
 
-    # Fake app/test-gate.sh
-    receipt = tmp_path / "receipt.txt"
-    app_dir = repo / "app"
-    app_dir.mkdir(parents=True, exist_ok=True)
-    gate_script = app_dir / "test-gate.sh"
-    gate_script.write_text(
-        "#!/usr/bin/env bash\n"
-        "set -eu\n"
-        'echo "GATE_PROGRESS: started"\n'
-        f'echo "GATE_CALLED: GRADUS_STATIC_BASE=${{GRADUS_STATIC_BASE:-<unset>}}" >> "{receipt}"\n'
-        f'printf "GATE_ARGS: %s\\n" "$*" >> "{receipt}"\n'
-        'exit "${FAKE_GATE_EXIT:-0}"\n'
-    )
-    gate_script.chmod(0o755)
-
     # Fake caffeinate on PATH
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -195,21 +213,6 @@ def isolated_gate_env(tmp_path: Path) -> dict[str, Any]:
         'exec "$@"\n'
     )
     fake_caffeinate.chmod(0o755)
-
-    # Copy wrapper into repo
-    scripts_dir = repo / "scripts"
-    scripts_dir.mkdir(parents=True, exist_ok=True)
-    wrapper_copy = scripts_dir / "pre-push-full-gate.sh"
-    shutil.copy2(WRAPPER, wrapper_copy)
-    wrapper_copy.chmod(0o755)
-    fake_sweep = scripts_dir / "sweep-gradus-gate-simulators.sh"
-    fake_sweep.write_text(
-        "#!/usr/bin/env bash\n"
-        "set -eu\n"
-        f'echo "SWEEP_CALLED" >> "{receipt}"\n'
-        'exit "${FAKE_SWEEP_EXIT:-0}"\n'
-    )
-    fake_sweep.chmod(0o755)
 
     run_env = git_env.copy()
     run_env["PATH"] = f"{bin_dir}:{run_env.get('PATH', '')}"
@@ -432,6 +435,326 @@ def test_wrapper_preserves_gate_failure_while_mirroring_progress(
 
     assert res.returncode == 23
     assert "GATE_PROGRESS: started" in progress_device.read_text()
+
+
+def _pre_commit_executable() -> str:
+    candidate = Path(sys.executable).parent / "pre-commit"
+    if candidate.is_file() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    found = shutil.which("pre-commit")
+    assert found, "pre-commit executable not found in venv or PATH"
+    return found
+
+
+def test_wrapper_allows_clean_repo_with_ignored_file_and_matching_to_ref(
+    isolated_gate_env: dict[str, Any],
+) -> None:
+    """Clean repo with gitignored files and PRE_COMMIT_TO_REF==HEAD passes."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    wrapper = isolated_gate_env["wrapper"]
+    env = isolated_gate_env["run_env"].copy()
+
+    (repo / ".gitignore").write_text("ignored.log\n")
+    subprocess.run(["git", "add", ".gitignore"], cwd=repo, env=env, check=True, capture_output=True)
+    subprocess.run(
+        ["git", "commit", "-m", "add gitignore"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    (repo / "ignored.log").write_text("scratch")
+    head_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+
+    env["GRADUS_STATIC_BASE"] = isolated_gate_env["base_commit"]
+    env["PRE_COMMIT_TO_REF"] = head_commit
+
+    res = subprocess.run([str(wrapper)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode == 0, f"wrapper failed:\n{res.stderr}"
+    receipt_text = receipt.read_text()
+    assert "SWEEP_CALLED" in receipt_text
+    assert "GATE_CALLED:" in receipt_text
+
+
+def test_wrapper_fails_before_sweep_on_staged_change(isolated_gate_env: dict[str, Any]) -> None:
+    """Staged changes must fail before the simulator sweep and list the offending path."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    wrapper = isolated_gate_env["wrapper"]
+    env = isolated_gate_env["run_env"].copy()
+    env["GRADUS_STATIC_BASE"] = isolated_gate_env["base_commit"]
+
+    (repo / "staged.txt").write_text("staged content\n")
+    subprocess.run(["git", "add", "staged.txt"], cwd=repo, env=env, check=True, capture_output=True)
+
+    res = subprocess.run([str(wrapper)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode != 0
+    assert "staged.txt" in res.stderr
+    assert not receipt.exists(), "sweep or gate ran despite staged change"
+
+
+def test_wrapper_fails_before_sweep_on_unstaged_change(isolated_gate_env: dict[str, Any]) -> None:
+    """Unstaged edits must fail before the simulator sweep and list the offending path."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    wrapper = isolated_gate_env["wrapper"]
+    env = isolated_gate_env["run_env"].copy()
+    env["GRADUS_STATIC_BASE"] = isolated_gate_env["base_commit"]
+
+    (repo / "tracked.txt").write_text("modified unstaged\n")
+
+    res = subprocess.run([str(wrapper)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode != 0
+    assert "tracked.txt" in res.stderr
+    assert not receipt.exists(), "sweep or gate ran despite unstaged change"
+
+
+def test_wrapper_fails_before_sweep_on_untracked_file(isolated_gate_env: dict[str, Any]) -> None:
+    """Untracked non-ignored files must fail before the simulator sweep and be listed."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    wrapper = isolated_gate_env["wrapper"]
+    env = isolated_gate_env["run_env"].copy()
+    env["GRADUS_STATIC_BASE"] = isolated_gate_env["base_commit"]
+
+    (repo / "untracked.txt").write_text("stray file\n")
+
+    res = subprocess.run([str(wrapper)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode != 0
+    assert "untracked.txt" in res.stderr
+    assert not receipt.exists(), "sweep or gate ran despite untracked file"
+
+
+def test_wrapper_fails_before_sweep_on_wrong_pre_commit_to_ref(
+    isolated_gate_env: dict[str, Any],
+) -> None:
+    """PRE_COMMIT_TO_REF pointing to a non-HEAD commit must fail before the simulator sweep."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    wrapper = isolated_gate_env["wrapper"]
+    env = isolated_gate_env["run_env"].copy()
+    base_commit = isolated_gate_env["base_commit"]
+
+    (repo / "tracked.txt").write_text("second commit\n")
+    subprocess.run(
+        ["git", "commit", "-am", "second commit"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+
+    env["GRADUS_STATIC_BASE"] = base_commit
+    env["PRE_COMMIT_TO_REF"] = base_commit
+
+    res = subprocess.run([str(wrapper)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode != 0
+    assert "PRE_COMMIT_TO_REF" in res.stderr
+    assert not receipt.exists(), "sweep or gate ran despite wrong PRE_COMMIT_TO_REF"
+
+
+def test_wrapper_allow_dirty_override_warns_and_runs(isolated_gate_env: dict[str, Any]) -> None:
+    """GRADUS_GATE_ALLOW_DIRTY=1 overrides dirty tree and ref mismatch with warnings."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    wrapper = isolated_gate_env["wrapper"]
+    env = isolated_gate_env["run_env"].copy()
+    base_commit = isolated_gate_env["base_commit"]
+
+    (repo / "tracked.txt").write_text("second commit\n")
+    subprocess.run(
+        ["git", "commit", "-am", "second commit"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    (repo / "untracked.txt").write_text("stray file\n")
+
+    env["GRADUS_STATIC_BASE"] = base_commit
+    env["PRE_COMMIT_TO_REF"] = base_commit
+    env["GRADUS_GATE_ALLOW_DIRTY"] = "1"
+
+    res = subprocess.run([str(wrapper)], cwd=repo, env=env, capture_output=True, text=True)
+
+    assert res.returncode == 0, f"override failed:\n{res.stderr}"
+    assert "WARNING:" in res.stderr
+    assert "untracked.txt" in res.stderr
+    assert "PRE_COMMIT_TO_REF" in res.stderr
+    receipt_text = receipt.read_text()
+    assert "SWEEP_CALLED" in receipt_text
+    assert "GATE_CALLED:" in receipt_text
+
+
+def test_real_pre_commit_drives_pre_push_hook(
+    isolated_gate_env: dict[str, Any], tmp_path: Path
+) -> None:
+    """A real `pre-commit run --hook-stage pre-push` enforces clean HEAD and ref matching."""
+    repo = isolated_gate_env["repo"]
+    receipt = isolated_gate_env["receipt"]
+    env = isolated_gate_env["run_env"].copy()
+    base_commit = isolated_gate_env["base_commit"]
+    env["PRE_COMMIT_HOME"] = str(tmp_path / "pre-commit-home")
+    env["GRADUS_STATIC_BASE"] = base_commit
+
+    local_hook_config = "repos:\n  - repo: local\n    hooks:\n      - id: " + _hook_block(
+        "pre-push-full-gate"
+    )
+    (repo / ".pre-commit-config.yaml").write_text(local_hook_config)
+    subprocess.run(
+        ["git", "add", ".pre-commit-config.yaml"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    subprocess.run(
+        ["git", "commit", "-m", "add pre-push hook config"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+    head_commit = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    pre_commit = _pre_commit_executable()
+
+    # 1. Clean repo at HEAD passes through real pre-commit.
+    clean_res = subprocess.run(
+        [
+            pre_commit,
+            "run",
+            "--hook-stage",
+            "pre-push",
+            "--from-ref",
+            base_commit,
+            "--to-ref",
+            head_commit,
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert clean_res.returncode == 0, (
+        f"clean pre-commit run failed:\nSTDOUT:\n{clean_res.stdout}\nSTDERR:\n{clean_res.stderr}"
+    )
+    assert "SWEEP_CALLED" in receipt.read_text()
+    assert "GATE_CALLED:" in receipt.read_text()
+
+    # 2. Wrong --to-ref fails before sweep or gate.
+    receipt.unlink()
+    wrong_ref_res = subprocess.run(
+        [
+            pre_commit,
+            "run",
+            "--hook-stage",
+            "pre-push",
+            "--from-ref",
+            base_commit,
+            "--to-ref",
+            base_commit,
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert wrong_ref_res.returncode != 0
+    assert "PRE_COMMIT_TO_REF" in (wrong_ref_res.stdout + wrong_ref_res.stderr)
+    assert not receipt.exists()
+
+    # 3. Staged change (which pre-commit does not stash) fails before sweep or gate.
+    (repo / "staged.txt").write_text("staged\n")
+    subprocess.run(["git", "add", "staged.txt"], cwd=repo, env=env, check=True, capture_output=True)
+    staged_res = subprocess.run(
+        [
+            pre_commit,
+            "run",
+            "--hook-stage",
+            "pre-push",
+            "--from-ref",
+            base_commit,
+            "--to-ref",
+            head_commit,
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert staged_res.returncode != 0
+    assert "staged.txt" in (staged_res.stdout + staged_res.stderr)
+    assert not receipt.exists()
+
+    # 4. Unstaged edit is stashed by pre-commit, so tracked content is clean HEAD.
+    subprocess.run(
+        ["git", "rm", "-f", "staged.txt"], cwd=repo, env=env, check=True, capture_output=True
+    )
+    (repo / "tracked.txt").write_text("unstaged edit\n")
+    unstaged_res = subprocess.run(
+        [
+            pre_commit,
+            "run",
+            "--hook-stage",
+            "pre-push",
+            "--from-ref",
+            base_commit,
+            "--to-ref",
+            head_commit,
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert unstaged_res.returncode == 0, (
+        f"pre-commit unstaged run failed:\nSTDOUT:\n{unstaged_res.stdout}\nSTDERR:\n{unstaged_res.stderr}"
+    )
+    assert "GATE_CALLED:" in receipt.read_text()
+    assert (repo / "tracked.txt").read_text() == "unstaged edit\n"
+
+    # 5. Untracked non-ignored file (not stashed by pre-commit) fails before sweep or gate.
+    receipt.unlink()
+    (repo / "untracked.txt").write_text("untracked\n")
+    untracked_res = subprocess.run(
+        [
+            pre_commit,
+            "run",
+            "--hook-stage",
+            "pre-push",
+            "--from-ref",
+            base_commit,
+            "--to-ref",
+            head_commit,
+        ],
+        cwd=repo,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert untracked_res.returncode != 0
+    assert "untracked.txt" in (untracked_res.stdout + untracked_res.stderr)
+    assert not receipt.exists()
 
 
 def test_docs_name_candidate_bound_local_app_gate() -> None:

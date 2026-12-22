@@ -697,6 +697,28 @@ prior_dialog_type=""
 crash_dialog_changed=0
 derived_data_dir=""
 
+# A crashing test (e.g. a segfault inside a snapshot-diffing dependency)
+# still produces a valid, useful .ips in ~/Library/Logs/DiagnosticReports --
+# only the interactive "GradusiOS quit unexpectedly" dialog is suppressed,
+# scoped to this run and restored on exit. If the prior value was unset or
+# already `none` (for example from a killed or overlapping run), delete the
+# key on exit instead of preserving `none` forever.
+suppress_crash_reporter_dialog() {
+  prior_dialog_type="$(defaults read com.apple.CrashReporter DialogType 2>/dev/null || true)"
+  crash_dialog_changed=1
+  defaults write com.apple.CrashReporter DialogType none
+}
+
+restore_crash_reporter_dialog() {
+  [[ "$crash_dialog_changed" -eq 1 ]] || return 0
+  if [[ -n "$prior_dialog_type" && "$prior_dialog_type" != "none" ]]; then
+    defaults write com.apple.CrashReporter DialogType "$prior_dialog_type"
+  else
+    defaults delete com.apple.CrashReporter DialogType >/dev/null 2>&1 || true
+  fi
+  crash_dialog_changed=0
+}
+
 LSREGISTER="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
 
 # `rm -rf` on DerivedData does not unregister what LaunchServices already
@@ -834,14 +856,7 @@ ensure_xcode_env() {
   echo "==> Regenerating Xcode project from project.yml"
   xcodegen generate || return $?
 
-  # A crashing test (e.g. a segfault inside a snapshot-diffing dependency)
-  # still produces a valid, useful .ips in ~/Library/Logs/DiagnosticReports --
-  # only the interactive "GradusiOS quit unexpectedly" dialog is suppressed,
-  # scoped to this run and restored on exit so it never leaks into the rest
-  # of the system.
-  prior_dialog_type="$(defaults read com.apple.CrashReporter DialogType 2>/dev/null || true)"
-  crash_dialog_changed=1
-  defaults write com.apple.CrashReporter DialogType none
+  suppress_crash_reporter_dialog
 
   echo "==> Sweeping stale Gradus gate simulators (>24h)"
   local swept_count
@@ -1345,13 +1360,7 @@ gate_main() {
   derived_data_dir=""
 
   trap '
-    if [[ "$crash_dialog_changed" -eq 1 ]]; then
-      if [[ -z "$prior_dialog_type" ]]; then
-        defaults delete com.apple.CrashReporter DialogType >/dev/null 2>&1 || true
-      else
-        defaults write com.apple.CrashReporter DialogType "$prior_dialog_type"
-      fi
-    fi
+    restore_crash_reporter_dialog
     gate_unregister_bundles
     rm -rf "$derived_data_dir"
   ' EXIT
