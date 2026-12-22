@@ -99,7 +99,7 @@ final class GradusMacUITests: XCTestCase {
             title: "Gradus UI Test Menu",
             timeout: 10
         )
-        _ = try requiredElement(descendingFrom: menuWindow, title: "Gradus usage gauge")
+        _ = try requiredElement(descendingFrom: menuWindow, title: "Gradus usage gauge, out of date")
 
         let settingsButton = try requiredElement(
             descendingFrom: menuWindow, role: kAXButtonRole as String, title: "Settings…"
@@ -122,7 +122,7 @@ final class GradusMacUITests: XCTestCase {
         )
 
         try selectMenuBarDisplay("Gauge", in: settingsWindow, of: fixture)
-        _ = try waitForElement(descendingFrom: menuWindow, title: "Gradus usage gauge", timeout: 3)
+        _ = try waitForElement(descendingFrom: menuWindow, title: "Gradus usage gauge, out of date", timeout: 3)
     }
 
     func testMenuFixtureExposesRequiredICloudStatusAndLoginControl() throws {
