@@ -78,7 +78,32 @@ extension DashboardViewModel {
         return await run(nil)
     }
 
+    var isRefreshDisabled: Bool {
+        isSyncing || isDashboardRefreshing
+    }
+
+    @discardableResult
+    func startDashboardRefresh() -> Task<Bool, Never>? {
+        guard !isRefreshDisabled else { return nil }
+        activeDashboardRefreshCount += 1
+        isDashboardRefreshing = true
+        return Task { @MainActor [weak self] in
+            guard let self else { return false }
+            defer {
+                activeDashboardRefreshCount = max(0, activeDashboardRefreshCount - 1)
+                isDashboardRefreshing = activeDashboardRefreshCount > 0
+            }
+            return await refreshDashboard()
+        }
+    }
+
     func refreshDashboard() async -> Bool {
+        activeDashboardRefreshCount += 1
+        isDashboardRefreshing = true
+        defer {
+            activeDashboardRefreshCount = max(0, activeDashboardRefreshCount - 1)
+            isDashboardRefreshing = activeDashboardRefreshCount > 0
+        }
         guard !Task.isCancelled, syncEnabled, requiredICloudMode.allowsLiveWork else { return false }
         if accountStatus != .available, liveLifecycleGate?.isLive != false {
             _ = await refreshAccountStatusResult()

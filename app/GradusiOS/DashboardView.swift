@@ -192,6 +192,18 @@ struct DashboardContent: View {
         self.tracksPublicationAge = tracksPublicationAge
     }
 
+    static let refreshGlyphSize: CGFloat = 24
+    static let refreshButtonAccessibilityIdentifier = "refresh-button"
+    static let refreshButtonAccessibilityLabel = "Refresh"
+
+    var showsRefreshButton: Bool {
+        viewModel.emptyState == nil && !isSampleMode
+    }
+
+    var isRefreshButtonDisabled: Bool {
+        viewModel.isRefreshDisabled
+    }
+
     var layout: DashboardLayout {
         layoutOverride ?? (horizontalSizeClass == .regular ? .denseGrid : .denseSingleColumn)
     }
@@ -202,6 +214,14 @@ struct DashboardContent: View {
                 HStack(spacing: 12) {
                     // Settings also lists the full computer and user names.
                     publicationStatusLine
+                    if showsRefreshButton {
+                        IconButton(Icon.refresh, glyphSize: Self.refreshGlyphSize) {
+                            viewModel.startDashboardRefresh()
+                        }
+                        .disabled(isRefreshButtonDisabled)
+                        .accessibilityIdentifier("refresh-button")
+                        .accessibilityLabel("Refresh")
+                    }
                     IconButton(Icon.settings) {
                         showingSettings = true
                     }

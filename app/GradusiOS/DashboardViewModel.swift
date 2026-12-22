@@ -85,6 +85,7 @@ public final class DashboardViewModel: ObservableObject {
 
     @Published public internal(set) var accountStatus: CKAccountStatus
     @Published public internal(set) var isSyncing = false
+    @Published public internal(set) var isDashboardRefreshing = false
 
     /// P5/T5.1: gates `subscribeToWarnings()` independently of `syncEnabled`
     /// (Key decision #2). Mutated only via `setNotificationsEnabled(_:)` --
@@ -222,6 +223,7 @@ public final class DashboardViewModel: ObservableObject {
     var resetAlertState: ResetAlertState
     var allProviders: [ProviderStatus] = []
     var isReconcilingLiveLifecycle = false
+    var activeDashboardRefreshCount = 0
     var syncRequestState = DashboardSyncRequestState()
     /// Build 12 stored a direct column count. Keep that value until the first
     /// geometry pass gives us the device's current maximum, then translate it

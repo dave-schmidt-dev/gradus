@@ -8,18 +8,34 @@ import SwiftUI
 /// frame rather than just the glyph's drawn bounds.
 struct IconButton: View {
     let icon: Image
+    let glyphSize: CGFloat?
+    /// Grows a fixed-size glyph with the text size, as SF Symbols do on their own.
+    @ScaledMetric private var textScale: CGFloat = 1
     let action: () -> Void
 
-    init(_ icon: Image, action: @escaping () -> Void) {
+    init(_ icon: Image, glyphSize: CGFloat? = nil, action: @escaping () -> Void) {
         self.icon = icon
+        self.glyphSize = glyphSize
         self.action = action
     }
 
     var body: some View {
         Button(action: action) {
-            icon
+            glyph
                 .frame(minWidth: 44, minHeight: 44)
                 .contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder
+    private var glyph: some View {
+        if let glyphSize {
+            icon
+                .resizable()
+                .scaledToFit()
+                .frame(width: glyphSize * textScale, height: glyphSize * textScale)
+        } else {
+            icon
         }
     }
 }

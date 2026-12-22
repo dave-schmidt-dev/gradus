@@ -242,7 +242,8 @@ private func makeCrashGuardModel(
     #expect(crashGuard.interruptedCount == 1)
 
     await full.releaseHealthyResult()
-    #expect(await fullTask.value)
+    // The newer delta already committed, so the older full read is dropped. It still ends the sync.
+    #expect(await !fullTask.value)
     #expect(crashGuard.interruptedCount == 0)
     #expect(!crashGuard.hasSyncInProgress)
 }

@@ -40,12 +40,13 @@ struct EmptyStateView: View {
         recoveryElements
     }
 
+    static let motifSize: CGFloat = 64
+    static let checkingICloudAccessibilityIdentifier = "icloud-account-discovery-status"
+    static let checkingICloudAccessibilityLabel = "Checking iCloud"
+
     private var recoveryElements: some View {
         VStack(spacing: 16) {
-            Image(systemName: iconName)
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-            Text(title).font(.headline)
+            headerContent
             Text(message)
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -54,15 +55,40 @@ struct EmptyStateView: View {
         }
     }
 
-    private var iconName: String {
+    @ViewBuilder
+    private var headerContent: some View {
         switch state {
-        case .checkingICloud: "icloud"
+        case .checkingICloud:
+            VStack(spacing: 16) {
+                LoadingThreeRailsView()
+                    .frame(width: Self.motifSize, height: Self.motifSize)
+                Text(title).font(.headline)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("icloud-account-discovery-status")
+            .accessibilityLabel("Checking iCloud")
+        case .waitingForFirstPublish:
+            WaitingDotRailsView()
+                .frame(width: Self.motifSize, height: Self.motifSize)
+            Text(title).font(.headline)
+        case .tryAgain, .notSignedIn, .syncDisabled, .restricted, .awaitingConfirmation:
+            if let iconName {
+                Image(systemName: iconName)
+                    .font(.system(size: 44))
+                    .foregroundStyle(.secondary)
+            }
+            Text(title).font(.headline)
+        }
+    }
+
+    private var iconName: String? {
+        switch state {
+        case .checkingICloud, .waitingForFirstPublish: nil
         case .tryAgain: "arrow.clockwise.icloud"
         case .notSignedIn: "person.crop.circle.badge.exclamationmark"
         case .syncDisabled: "icloud.slash"
         case .restricted: "lock.icloud"
         case .awaitingConfirmation: "icloud"
-        case .waitingForFirstPublish: "hourglass"
         }
     }
 
@@ -100,13 +126,8 @@ struct EmptyStateView: View {
     @ViewBuilder
     private var actionButton: some View {
         switch state {
-        case .checkingICloud:
-            VStack {
-                ProgressView("Checking iCloud")
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityIdentifier("icloud-account-discovery-status")
-            .accessibilityLabel("Checking iCloud")
+        case .checkingICloud, .waitingForFirstPublish:
+            EmptyView()
         case .tryAgain:
             Button(Self.actionTitle(for: state)) { onEnableSync?() }
                 .buttonStyle(.borderedProminent)
@@ -122,8 +143,6 @@ struct EmptyStateView: View {
         case .awaitingConfirmation:
             Button(Self.actionTitle(for: state)) { onEnableSync?() }
                 .buttonStyle(.borderedProminent)
-        case .waitingForFirstPublish:
-            EmptyView()
         }
     }
 

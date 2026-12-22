@@ -1,7 +1,8 @@
 # Gradus motif incorporation guide, approved 2026-10-12
 
-**Status: approved 2026-10-12, not integrated.** Nothing here is in the app
-yet. This package is the owner's approved set of four Gradus motif elements
+**Status: approved 2026-10-12, integrated 2026-12-21.** All four approved Gradus
+motif elements are integrated into the iPhone, iPad, and Mac apps. This package
+is the owner's approved set of four Gradus motif elements
 (refresh, gauge, waiting, loading): exported SVGs, contact-strip frames and a
 pixel-match record (`verify.json`) beside the machine-readable manifest
 [`approved.json`](approved.json), the source of truth for selectors, colors,

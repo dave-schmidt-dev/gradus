@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import GradusKit
 import SwiftUI
@@ -149,6 +150,32 @@ enum MenuBarBucketPresenter {
     }
 }
 
+/// Loads the 20 px gauge template asset for Mac menu-bar and settings surfaces,
+/// preserving template rendering and scaling cleanly to 18 pt in the menu bar.
+@MainActor
+enum MenuBarGaugeIcon {
+    static let assetName = "gauge-classic-dial-20-template"
+    static let menuBarHeight: CGFloat = 18
+
+    static func makeMenuBarNSImage(bundle: Bundle = .main) -> NSImage? {
+        guard let source = bundle.image(forResource: NSImage.Name(assetName)),
+              let copy = source.copy() as? NSImage
+        else {
+            return nil
+        }
+        copy.size = NSSize(width: menuBarHeight, height: menuBarHeight)
+        copy.isTemplate = true
+        return copy
+    }
+
+    static func menuBarImage(bundle: Bundle = .main) -> Image {
+        if let nsImage = makeMenuBarNSImage(bundle: bundle) {
+            return Image(nsImage: nsImage).renderingMode(.template)
+        }
+        return Image(assetName).renderingMode(.template)
+    }
+}
+
 /// Observes the process-lifetime model so snapshots and preference changes
 /// update the status item even while the menu window is closed.
 struct MenuBarBucketLabel: View {
@@ -162,14 +189,14 @@ struct MenuBarBucketLabel: View {
         )
         if let title = presentation.title {
             HStack(spacing: 4) {
-                Image(systemName: "gauge")
+                MenuBarGaugeIcon.menuBarImage()
                 Text(title).monospacedDigit()
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(presentation.accessibilityLabel)
             .accessibilityIdentifier("menu-bar-bucket-label")
         } else {
-            Image(systemName: "gauge")
+            MenuBarGaugeIcon.menuBarImage()
                 .accessibilityLabel(presentation.accessibilityLabel)
                 .accessibilityIdentifier("menu-bar-bucket-label")
         }

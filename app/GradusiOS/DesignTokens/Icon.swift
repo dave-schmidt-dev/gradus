@@ -4,12 +4,14 @@ import SwiftUI
 /// `Image(systemName:)` so call sites read `Icon.warning` instead of
 /// stringly-typed SF Symbol names scattered across views.
 enum Icon {
+    static let refreshAssetName = "refresh-opposing-loop-arrows-20-template"
+
     static var offline: Image {
         Image(systemName: "icloud.slash")
     }
 
     static var syncing: Image {
-        Image(systemName: "arrow.clockwise")
+        Image(refreshAssetName).renderingMode(.template)
     }
 
     static var warning: Image {
@@ -25,7 +27,7 @@ enum Icon {
     }
 
     static var refresh: Image {
-        Image(systemName: "arrow.clockwise")
+        Image(refreshAssetName).renderingMode(.template)
     }
 
     static var chevronLeft: Image {

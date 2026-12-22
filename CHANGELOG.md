@@ -26,6 +26,7 @@ Planned as 1.11.0.
 
 ### Changed
 
+- Integrated the approved Gradus motifs across iPhone, iPad, and Mac: animated loading and waiting rail motifs in the iCloud discovery and first-publish empty states, a manual Refresh button in the mobile navigation bar, and the classic dial gauge template in the Mac menu bar and Settings.
 - The terminal dashboard shows one full-width bordered card per provider with aligned columns and much longer bars, replacing the two-column cards, the small cards for exhausted providers and the separate narrow layout. Exhausted providers now stay visible at every width.
 - The terminal History tab is rebuilt. Every usage window appears at once on a shared timeline (7 days, 3 days or 24 hours) with its current level, low point and time spent at 0%, above a large chart of the selected window with its even-pace line and refills. Arrow keys choose the window and move through time, `z` zooms and `n` returns to now.
 - The terminal header shows how old the usage data is instead of counting down to a refresh the terminal does not run. A failed manual refresh now says so and no longer closes the app.

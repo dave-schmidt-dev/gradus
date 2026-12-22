@@ -108,7 +108,7 @@ struct MacSettingsView: View {
 
             Section("Display") {
                 Picker("Menu bar", selection: $viewModel.menuBarDisplaySelection) {
-                    Label("Gauge", systemImage: "gauge")
+                    Label("Gauge", image: MenuBarGaugeIcon.assetName)
                         .tag(MenuBarDisplaySelection.gauge)
                     ForEach(viewModel.menuBarBucketChoices) { choice in
                         Text(choice.title)
