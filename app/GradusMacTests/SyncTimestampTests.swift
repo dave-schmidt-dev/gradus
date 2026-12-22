@@ -179,3 +179,77 @@ struct SyncTimestampTests {
             == PublisherViewModel.requiredICloudModeVersion
     )
 }
+
+@Test func staleSnapshotOutranksProviderSignInAndCrossesByClockAlone() {
+    let providerNeedingSignIn = provider(
+        "Copilot", error: "Copilot session expired: run `gh auth login`"
+    )
+    let snapshotAt = agentFixedNow
+    let updatedAt = ISO8601DateFormatter().string(from: snapshotAt)
+    let fresh = BackgroundAgentStatusResolver.state(
+        registration: .enabled,
+        agentStatus: status(.succeeded),
+        snapshotUpdatedAt: snapshotAt,
+        providers: [providerNeedingSignIn],
+        now: snapshotAt.addingTimeInterval(BackgroundAgentStatusResolver.staleAfter)
+    )
+    #expect(fresh == .providerAuthRequired(["Copilot"]))
+
+    let stale = BackgroundAgentStatusResolver.state(
+        registration: .enabled,
+        agentStatus: status(.succeeded),
+        snapshotUpdatedAt: snapshotAt,
+        providers: [providerNeedingSignIn],
+        now: snapshotAt.addingTimeInterval(BackgroundAgentStatusResolver.staleAfter + 1)
+    )
+    #expect(stale == .stale(lastRefresh: snapshotAt))
+
+    let headerFresh = MenuHeader.statusText(
+        providers: [providerNeedingSignIn],
+        snapshotUpdatedAt: updatedAt,
+        now: snapshotAt.addingTimeInterval(BackgroundAgentStatusResolver.staleAfter)
+    )
+    #expect(headerFresh == "1 low")
+    let headerStale = MenuHeader.statusText(
+        providers: [providerNeedingSignIn],
+        snapshotUpdatedAt: updatedAt,
+        now: snapshotAt.addingTimeInterval(BackgroundAgentStatusResolver.staleAfter + 1)
+    )
+    #expect(headerStale == "out of date")
+    let headerHealthyStale = MenuHeader.statusText(
+        providers: [provider("Codex", ok: true, error: nil)],
+        snapshotUpdatedAt: updatedAt,
+        now: snapshotAt.addingTimeInterval(BackgroundAgentStatusResolver.staleAfter + 1)
+    )
+    #expect(headerHealthyStale == "out of date")
+}
+
+@Test func inFlightStatusOlderThanThreeMinutesIsStale() {
+    let inFlight = BackgroundAgentStatusFile(
+        phase: .producerWaiting,
+        health: .normal,
+        sequence: 1,
+        updatedAt: ISO8601DateFormatter().string(
+            from: agentFixedNow.addingTimeInterval(-BackgroundAgentStatusResolver.inFlightStaleAfter)
+        )
+    )
+    let atLimit = BackgroundAgentStatusResolver.state(
+        registration: .enabled,
+        agentStatus: inFlight,
+        snapshotUpdatedAt: agentFixedNow.addingTimeInterval(-60),
+        providers: [],
+        now: agentFixedNow
+    )
+    #expect({
+        if case .refreshing = atLimit { true } else { false }
+    }())
+
+    let stale = BackgroundAgentStatusResolver.state(
+        registration: .enabled,
+        agentStatus: inFlight,
+        snapshotUpdatedAt: agentFixedNow.addingTimeInterval(-60),
+        providers: [],
+        now: agentFixedNow.addingTimeInterval(1)
+    )
+    #expect(stale == .stale(lastRefresh: agentFixedNow.addingTimeInterval(-60)))
+}

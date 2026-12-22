@@ -158,11 +158,87 @@ struct MenuBarBucketTests {
         }
     }
 
+    @Test func staleSnapshotDimsGaugeWithOutOfDateLabelEvenWhenProviderNeedsSignIn() {
+        let signIn = provider("Copilot", ok: false, error: "Copilot session expired: run `gh auth login`")
+        let fresh = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: [signIn],
+            snapshotUpdatedAt: "2026-09-07T15:45:00Z",
+            now: now
+        )
+        #expect(!fresh.isDimmed)
+        #expect(fresh.accessibilityLabel == "Gradus usage gauge")
+
+        let stale = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: [signIn],
+            snapshotUpdatedAt: "2026-09-07T15:44:59Z",
+            now: now
+        )
+        #expect(stale.isDimmed)
+        #expect(stale.accessibilityLabel == "Gradus usage gauge, out of date")
+    }
+
+    @Test func freshSnapshotGaugeCrossesToDimmedByClockAlone() {
+        let healthy = [provider(percent: 31)]
+        let updatedAt = "2026-09-07T15:45:00Z"
+        let atLimit = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: healthy,
+            snapshotUpdatedAt: updatedAt,
+            now: now
+        )
+        let pastLimit = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: healthy,
+            snapshotUpdatedAt: updatedAt,
+            now: now.addingTimeInterval(1)
+        )
+        #expect(!atLimit.isDimmed)
+        #expect(atLimit.accessibilityLabel == "Gradus usage gauge")
+        #expect(pastLimit.isDimmed)
+        #expect(pastLimit.accessibilityLabel == "Gradus usage gauge, out of date")
+    }
+
+    @Test func failedOrPausedSyncDimsGaugeAndExplainsInAccessibilityLabel() {
+        let healthy = [provider(percent: 31)]
+        let active = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: healthy,
+            snapshotUpdatedAt: "2026-09-07T15:59:00Z",
+            syncState: .publishing,
+            now: now
+        )
+        #expect(!active.isDimmed)
+        #expect(active.accessibilityLabel == "Gradus usage gauge")
+
+        let failed = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: healthy,
+            snapshotUpdatedAt: "2026-09-07T15:59:00Z",
+            syncState: .failed,
+            now: now
+        )
+        #expect(failed.isDimmed)
+        #expect(failed.accessibilityLabel == "Gradus usage gauge, sync failed")
+
+        let paused = MenuBarBucketPresenter.presentation(
+            selection: .gauge,
+            providers: healthy,
+            snapshotUpdatedAt: "2026-09-07T15:59:00Z",
+            syncState: .paused,
+            now: now
+        )
+        #expect(paused.isDimmed)
+        #expect(paused.accessibilityLabel == "Gradus usage gauge, iCloud unavailable, sync paused")
+    }
+
     private func presentation(_ viewModel: PublisherViewModel) -> MenuBarBucketPresentation {
         MenuBarBucketPresenter.presentation(
             selection: viewModel.menuBarDisplaySelection,
             providers: viewModel.providers,
             snapshotUpdatedAt: viewModel.updatedAt,
+            syncState: viewModel.syncState,
             now: now
         )
     }

@@ -58,6 +58,8 @@ struct MenuBarBucketChoice: Identifiable, Hashable {
 struct MenuBarBucketPresentation: Equatable {
     let title: String?
     let accessibilityLabel: String
+    /// The data is out of date, or sync is failing or paused.
+    let isDimmed: Bool
 }
 
 extension PublisherViewModel {
@@ -93,10 +95,21 @@ enum MenuBarBucketPresenter {
         selection: MenuBarDisplaySelection,
         providers: [ProviderEntry],
         snapshotUpdatedAt: String?,
+        syncState: CloudSyncState = .idle,
         now: Date = Date()
     ) -> MenuBarBucketPresentation {
+        let sync = syncDetail(syncState)
+        let timestampFresh = isFresh(snapshotUpdatedAt, now: now)
+        // No timestamp means nothing has loaded yet, not that it went stale.
+        let outOfDate = snapshotUpdatedAt != nil && !timestampFresh
+        let syncSuffix = sync.map { ", \($0)" } ?? ""
+
         guard case let .bucket(providerName, windowID) = selection else {
-            return MenuBarBucketPresentation(title: nil, accessibilityLabel: "Gradus usage gauge")
+            return MenuBarBucketPresentation(
+                title: nil,
+                accessibilityLabel: "Gradus usage gauge\(outOfDate ? ", out of date" : "")\(syncSuffix)",
+                isDimmed: outOfDate || sync != nil
+            )
         }
 
         let compact = "\(compactProvider(providerName)) \(compactWindow(windowID))"
@@ -109,18 +122,29 @@ enum MenuBarBucketPresenter {
         else {
             return MenuBarBucketPresentation(
                 title: "\(compact) \(unavailableMarker)",
-                accessibilityLabel: "\(spoken), unavailable"
+                accessibilityLabel: "\(spoken), unavailable\(syncSuffix)",
+                isDimmed: outOfDate || sync != nil
             )
         }
 
         let stale = ProviderRetryAccessibility.isCarriedFailure(provider)
-            || !isFresh(snapshotUpdatedAt, now: now)
+            || !timestampFresh
         let value = percentDisplay(window.percentLeft)
         let staleSuffix = stale ? ", stale" : ""
         return MenuBarBucketPresentation(
             title: "\(compact) \(value)\(stale ? staleMarker : "")",
             accessibilityLabel: "\(spoken), \(percentText(window.percentLeft)) percent remaining\(staleSuffix)"
+                + syncSuffix,
+            isDimmed: stale || sync != nil
         )
+    }
+
+    private static func syncDetail(_ syncState: CloudSyncState) -> String? {
+        switch syncState {
+        case .failed: "sync failed"
+        case .paused: MenuContentView.syncPausedText
+        case .idle, .publishing, .synced: nil
+        }
     }
 
     private static func isFresh(_ timestamp: String?, now: Date) -> Bool {
@@ -159,8 +183,11 @@ enum MenuBarGaugeIcon {
     /// The same dial without tick marks, which merge into the rim at 18 pt.
     static let menuBarAssetName = "gauge-menu-bar-template"
     static let menuBarHeight: CGFloat = 18
+    static let dimmedAlpha: CGFloat = 0.45
 
-    static func makeMenuBarNSImage(bundle: Bundle = .main) -> NSImage? {
+    /// Dimming is drawn into the image because the menu bar flattens the label
+    /// and does not promise to keep SwiftUI effects such as `opacity`.
+    static func makeMenuBarNSImage(dimmed: Bool = false, bundle: Bundle = .main) -> NSImage? {
         guard let source = bundle.image(forResource: NSImage.Name(menuBarAssetName)),
               let copy = source.copy() as? NSImage
         else {
@@ -168,11 +195,17 @@ enum MenuBarGaugeIcon {
         }
         copy.size = NSSize(width: menuBarHeight, height: menuBarHeight)
         copy.isTemplate = true
-        return copy
+        guard dimmed else { return copy }
+        let faded = NSImage(size: copy.size, flipped: false) { rect in
+            copy.draw(in: rect, from: .zero, operation: .sourceOver, fraction: dimmedAlpha)
+            return true
+        }
+        faded.isTemplate = true
+        return faded
     }
 
-    static func menuBarImage(bundle: Bundle = .main) -> Image {
-        if let nsImage = makeMenuBarNSImage(bundle: bundle) {
+    static func menuBarImage(dimmed: Bool = false, bundle: Bundle = .main) -> Image {
+        if let nsImage = makeMenuBarNSImage(dimmed: dimmed, bundle: bundle) {
             return Image(nsImage: nsImage).renderingMode(.template)
         }
         return Image(menuBarAssetName).renderingMode(.template)
@@ -188,18 +221,19 @@ struct MenuBarBucketLabel: View {
         let presentation = MenuBarBucketPresenter.presentation(
             selection: viewModel.menuBarDisplaySelection,
             providers: viewModel.providers,
-            snapshotUpdatedAt: viewModel.updatedAt
+            snapshotUpdatedAt: viewModel.updatedAt,
+            syncState: viewModel.syncState
         )
         if let title = presentation.title {
             HStack(spacing: 4) {
-                MenuBarGaugeIcon.menuBarImage()
+                MenuBarGaugeIcon.menuBarImage(dimmed: presentation.isDimmed)
                 Text(title).monospacedDigit()
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(presentation.accessibilityLabel)
             .accessibilityIdentifier("menu-bar-bucket-label")
         } else {
-            MenuBarGaugeIcon.menuBarImage()
+            MenuBarGaugeIcon.menuBarImage(dimmed: presentation.isDimmed)
                 .accessibilityLabel(presentation.accessibilityLabel)
                 .accessibilityIdentifier("menu-bar-bucket-label")
         }

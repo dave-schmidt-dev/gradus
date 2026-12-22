@@ -22,6 +22,25 @@ struct GaugeMotifTests {
         #expect(menuBarImage.size.width == 18)
     }
 
+    @Test func dimmedMenuBarGaugeIsATemplateWithFainterInk() throws {
+        func strongestAlpha(_ image: NSImage) throws -> CGFloat {
+            let bitmap = try #require(image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+            var strongest: CGFloat = 0
+            for x in 0 ..< bitmap.pixelsWide {
+                for y in 0 ..< bitmap.pixelsHigh {
+                    strongest = max(strongest, bitmap.colorAt(x: x, y: y)?.alphaComponent ?? 0)
+                }
+            }
+            return strongest
+        }
+        let normal = try #require(MenuBarGaugeIcon.makeMenuBarNSImage())
+        let dimmed = try #require(MenuBarGaugeIcon.makeMenuBarNSImage(dimmed: true))
+        #expect(dimmed.isTemplate)
+        #expect(dimmed.size == normal.size)
+        #expect(try strongestAlpha(normal) > 0.9)
+        #expect(try abs(strongestAlpha(dimmed) - MenuBarGaugeIcon.dimmedAlpha) < 0.05)
+    }
+
     @Test func gaugeReplacementPreservesMenuBarSpokenLabels() throws {
         let gaugePresentation = MenuBarBucketPresenter.presentation(
             selection: .gauge,

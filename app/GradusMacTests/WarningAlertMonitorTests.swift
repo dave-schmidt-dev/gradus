@@ -38,9 +38,11 @@ private func warningEntry(
     )
 }
 
-private func warningPayload(_ providers: ProviderEntry...) -> SnapshotPayload {
+private func warningPayload(
+    _ providers: ProviderEntry..., at updatedAt: String = "2026-12-16T12:00:00-05:00"
+) -> SnapshotPayload {
     SnapshotPayload(
-        schemaVersion: supportedSchemaVersion, updatedAt: "2026-12-16T12:00:00-05:00",
+        schemaVersion: supportedSchemaVersion, updatedAt: updatedAt,
         providers: providers
     )
 }
@@ -59,7 +61,7 @@ struct WarningAlertMonitorTests {
         try #require(scratchDefaults("com.zerodelta.gradus.mac.tests.warning-alerts.\(test)"))
     }
 
-    @Test func notWarningToWarningPostsOnceThenRearmsAfterClear() throws {
+    @Test func notWarningToWarningPostsOnceThenRearmsAfterTwoClears() throws {
         let scheduler = FakeWarningScheduler()
         let monitor = try makeMonitor(defaults("edges"), scheduler)
         monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
@@ -71,6 +73,11 @@ struct WarningAlertMonitorTests {
         monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
         #expect(scheduler.names == ["Codex"])
 
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex"], "one clear reading must not re-arm")
+
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
         monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
         monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
         #expect(scheduler.names == ["Codex", "Codex"])
@@ -128,6 +135,26 @@ struct WarningAlertMonitorTests {
 
         relaunched.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
         relaunched.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(second.posted.isEmpty, "one clear reading persisted across relaunch must not re-arm")
+
+        relaunched.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        relaunched.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        relaunched.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(second.names == ["Codex"])
+    }
+
+    @Test func clearStreakIsPersistedAcrossRelaunch() throws {
+        let suiteDefaults = try defaults("relaunch-clear-streak")
+        let first = FakeWarningScheduler()
+        let monitor = makeMonitor(suiteDefaults, first)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+
+        let second = FakeWarningScheduler()
+        let relaunched = makeMonitor(suiteDefaults, second)
+        relaunched.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        relaunched.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
         #expect(second.names == ["Codex"])
     }
 
@@ -177,6 +204,7 @@ struct WarningAlertMonitorTests {
         #expect(scheduler.posted.isEmpty)
 
         monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
         monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
         #expect(scheduler.names == ["Codex"])
     }
@@ -222,7 +250,7 @@ struct WarningAlertMonitorTests {
         #expect(monitor.storedWarningProviders == [])
     }
 
-    @Test func failedProviderWithoutWindowsUsesGenericFallbackContent() throws {
+    @Test func failedProbeWithoutWindowsDoesNotScheduleAGenericWarning() throws {
         let scheduler = FakeWarningScheduler()
         let monitor = try makeMonitor(defaults("failed"), scheduler)
         monitor.evaluate(warningPayload(warningEntry("Copilot", warning: false)), thresholdPercent: 10)
@@ -230,9 +258,7 @@ struct WarningAlertMonitorTests {
             name: "Copilot", ok: false, error: "probe failed", windows: [], data: [:], observedAt: nil
         )
         monitor.evaluate(warningPayload(failed), thresholdPercent: 10)
-        let status = try #require(scheduler.posted.first?.provider)
-        let content = try #require(WarningNotificationContent.make(for: status, thresholdPercent: 10))
-        #expect(content.title == "Copilot warning")
+        #expect(scheduler.posted.isEmpty)
     }
 
     @Test func viewModelApplyDrivesMonitorAndToggleIsPersisted() async throws {
@@ -248,14 +274,106 @@ struct WarningAlertMonitorTests {
             warningNotificationScheduler: scheduler
         )
         #expect(model.warningAlertsEnabled)
-        model.apply(warningPayload(warningEntry("Codex", warning: false)))
-        model.apply(warningPayload(warningEntry("Codex", warning: true)))
+        func apply(warning: Bool, minute: Int) {
+            model.apply(warningPayload(
+                warningEntry("Codex", warning: warning), at: "2026-12-16T12:0\(minute):00-05:00"
+            ))
+        }
+        apply(warning: false, minute: 0)
+        apply(warning: true, minute: 1)
+        #expect(scheduler.names == ["Codex"])
+
+        // The same snapshot delivered twice is one clear reading, not two.
+        apply(warning: false, minute: 2)
+        apply(warning: false, minute: 2)
+        apply(warning: true, minute: 3)
         #expect(scheduler.names == ["Codex"])
 
         await model.setWarningAlertsEnabled(false)
         #expect(suiteDefaults.object(forKey: WarningAlertMonitor.enabledKey) as? Bool == false)
-        model.apply(warningPayload(warningEntry("Codex", warning: false)))
-        model.apply(warningPayload(warningEntry("Codex", warning: true)))
+        apply(warning: false, minute: 4)
+        apply(warning: false, minute: 5)
+        apply(warning: true, minute: 6)
         #expect(scheduler.names == ["Codex"])
+    }
+}
+
+extension WarningAlertMonitorTests {
+    @Test func networkFailuresOnSeveralProvidersScheduleNoNotificationsButLowWindowDoes() throws {
+        let scheduler = FakeWarningScheduler()
+        let monitor = try makeMonitor(defaults("network-failures"), scheduler)
+        let failed = ProviderEntry(
+            name: "Codex", ok: false, error: "provider probe network error",
+            windows: [
+                ProviderWindow(
+                    id: "weekly", percentLeft: 5, resetISO: nil, windowHours: 168, paceDelta: -0.4
+                )
+            ],
+            data: [:], observedAt: nil
+        )
+        monitor.evaluate(
+            warningPayload(
+                failed,
+                warningEntry("Claude", warning: true, ok: false, error: "provider probe timed out"),
+                warningEntry("Copilot", warning: true, ok: false, error: "probe failed")
+            ),
+            thresholdPercent: 10
+        )
+        #expect(scheduler.posted.isEmpty)
+
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex"])
+    }
+
+    @Test func oneClearThenLowSchedulesNoneAndTwoClearsThenLowSchedulesOne() throws {
+        let scheduler = FakeWarningScheduler()
+        let monitor = try makeMonitor(defaults("two-clears"), scheduler)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex"])
+
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex"])
+
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex", "Codex"])
+    }
+
+    @Test func failedProbeNeitherAddsNorClearsAndDoesNotBreakPersistence() throws {
+        let suiteDefaults = try defaults("failed-probe")
+        let scheduler = FakeWarningScheduler()
+        let monitor = makeMonitor(suiteDefaults, scheduler)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(
+            warningPayload(warningEntry("Copilot", warning: true, ok: false, error: "probe failed")),
+            thresholdPercent: 10
+        )
+        #expect(scheduler.posted.isEmpty)
+        #expect(monitor.storedWarningProviders == [])
+
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex"])
+        #expect(monitor.storedWarningProviders == ["Codex"])
+
+        monitor.evaluate(
+            warningPayload(warningEntry("Codex", warning: true, ok: false, error: "provider probe timed out")),
+            thresholdPercent: 10
+        )
+        #expect(monitor.storedWarningProviders == ["Codex"], "failed probe must not clear an episode")
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex"], "failed probe must not re-arm an episode")
+
+        // A clear count that began before the failure is still usable after it.
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(
+            warningPayload(warningEntry("Codex", warning: false, ok: false, error: "provider probe timed out")),
+            thresholdPercent: 10
+        )
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: false)), thresholdPercent: 10)
+        monitor.evaluate(warningPayload(warningEntry("Codex", warning: true)), thresholdPercent: 10)
+        #expect(scheduler.names == ["Codex", "Codex"])
     }
 }

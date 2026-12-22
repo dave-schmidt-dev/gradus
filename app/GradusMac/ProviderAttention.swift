@@ -6,13 +6,16 @@ import SwiftUI
 struct MenuHeader: View {
     let providers: [ProviderEntry]
     let localThreshold: Double
+    let snapshotUpdatedAt: String?
 
     init(
         providers: [ProviderEntry],
-        localThreshold: Double = PublisherViewModel.defaultLocalWarningThresholdPercent
+        localThreshold: Double = PublisherViewModel.defaultLocalWarningThresholdPercent,
+        snapshotUpdatedAt: String? = nil
     ) {
         self.providers = providers
         self.localThreshold = localThreshold
+        self.snapshotUpdatedAt = snapshotUpdatedAt
     }
 
     /// Counted with the same predicate that decides ranking tier, so the badge
@@ -23,8 +26,13 @@ struct MenuHeader: View {
 
     static func statusText(
         providers: [ProviderEntry],
-        localThreshold: Double = PublisherViewModel.defaultLocalWarningThresholdPercent
+        localThreshold: Double = PublisherViewModel.defaultLocalWarningThresholdPercent,
+        snapshotUpdatedAt: String? = nil,
+        now: Date = Date()
     ) -> String {
+        if snapshotIsStale(snapshotUpdatedAt, now: now) {
+            return "out of date"
+        }
         if providers.isEmpty {
             return "usage unavailable"
         }
@@ -35,8 +43,18 @@ struct MenuHeader: View {
         return "all healthy"
     }
 
+    private static func snapshotIsStale(_ timestamp: String?, now: Date) -> Bool {
+        guard let timestamp else { return false }
+        guard let date = parseSnapshotISOTimestamp(timestamp) else { return true }
+        return now.timeIntervalSince(date) > BackgroundAgentStatusResolver.staleAfter
+    }
+
     var statusText: String {
-        Self.statusText(providers: providers, localThreshold: localThreshold)
+        Self.statusText(
+            providers: providers,
+            localThreshold: localThreshold,
+            snapshotUpdatedAt: snapshotUpdatedAt
+        )
     }
 
     var body: some View {

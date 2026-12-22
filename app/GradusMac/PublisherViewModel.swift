@@ -49,6 +49,7 @@ public enum CloudSyncState: Equatable, Sendable {
     case publishing
     case synced
     case failed
+    case paused
 }
 
 public enum BankedAccessRecoveryState: Equatable, Sendable {
@@ -413,9 +414,12 @@ public final class PublisherViewModel: ObservableObject {
     }
 
     public func apply(_ payload: SnapshotPayload) {
+        // A file event can deliver the same snapshot twice; one reading must
+        // count once toward clearing a warning.
+        let isNewReading = payload.updatedAt != updatedAt
         providers = payload.providers
         updatedAt = payload.updatedAt
-        if warningMonitorIsLive {
+        if warningMonitorIsLive, isNewReading {
             warningMonitor.evaluate(payload, thresholdPercent: localWarningThresholdPercent)
         }
         refreshBackgroundAgentState()
@@ -516,9 +520,22 @@ public final class PublisherViewModel: ObservableObject {
     @discardableResult
     public func cloudSyncDidStart() -> UInt64? {
         guard requiredICloudMode.allowsLiveWork else { return nil }
+        if syncState == .paused {
+            GradusLog.publish.notice("iCloud available again; sync resumed")
+        }
         syncOperationID &+= 1
         syncState = .publishing
         return syncOperationID
+    }
+
+    /// The account monitor could not establish a usable iCloud account even
+    /// after a refresh. Keep the previous snapshot visible, expose the pause
+    /// to the menu, and log the transition once rather than on every refresh.
+    public func cloudSyncDidPause() {
+        guard requiredICloudMode.allowsLiveWork, syncEnabled, syncState != .paused else { return }
+        syncOperationID &+= 1
+        syncState = .paused
+        GradusLog.publish.warning("iCloud unavailable, sync paused")
     }
 
     /// - Parameter at: Injectable so tests assert a known timestamp rather

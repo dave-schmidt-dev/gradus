@@ -146,9 +146,7 @@ final class GradusApplicationDelegate: NSObject, NSApplicationDelegate, UNUserNo
 
 /// Holds the long-lived publish pipeline (snapshot watcher → CloudKit
 /// publisher) for the app's process lifetime. A `MenuBarExtra` app has no
-/// root view that's always mounted to own this (the content closure is
-/// only instantiated lazily when the user opens the menu), so it lives as
-/// a process-lifetime singleton started from `init()` instead.
+/// mounted root view, so it lives as a singleton started from `init()`.
 @MainActor
 final class PublishPipeline {
     private struct ProducerMetadata {
@@ -159,19 +157,29 @@ final class PublishPipeline {
 
     static let shared = PublishPipeline()
 
-    private var coordinator: PublishCoordinator?
+    var coordinator: PublishCoordinator?
     private var observationPipeline: ResetObservationPipeline?
-    private var accountMonitor: AccountStatusMonitor?
+    var accountMonitor: AccountStatusMonitor?
     private var presenceDirectory: DevicePresenceDirectoryStore?
     private var localStarted = false
     private var publisherStarted = false
 
     /// Local display state + required-iCloud status -- the menu content view's
     /// single source of truth.
-    let viewModel = PublisherViewModel(
-        legacyMigrator: LegacyRuntimeMigratorFactory.make(),
-        warningNotificationScheduler: LocalWarningNotificationScheduler()
-    )
+    var viewModel: PublisherViewModel
+
+    init(
+        viewModel: PublisherViewModel? = nil,
+        accountMonitor: AccountStatusMonitor? = nil,
+        coordinator: PublishCoordinator? = nil
+    ) {
+        self.viewModel = viewModel ?? PublisherViewModel(
+            legacyMigrator: LegacyRuntimeMigratorFactory.make(),
+            warningNotificationScheduler: LocalWarningNotificationScheduler()
+        )
+        self.coordinator = coordinator
+        self.accountMonitor = accountMonitor
+    }
 
     /// The one canonical installed-mode snapshot, shared with the refresh
     /// agent (`AgentPaths.installed`), the frozen runtime, and `--json`
@@ -210,8 +218,7 @@ final class PublishPipeline {
               ) as? String,
               !value.isEmpty
         else {
-            // The Debug entitlement omits this optional key, which means the
-            // app is using CloudKit's Development environment.
+            // The Debug entitlement omits this key, so CloudKit uses Development.
             return "Development"
         }
         return value
@@ -230,12 +237,9 @@ final class PublishPipeline {
     }
 
     /// `snapshotPath` is the publisher's single injected dependency onto the
-    /// filesystem (INV-7) -- defaults to the real snapshot location but is
-    /// overridable, so nothing downstream needs to compute or guess a path.
-    /// Resolved to `nil` rather than defaulted to the MainActor-isolated
-    /// `defaultSnapshotPath` directly: a default-argument expression is
-    /// evaluated in a nonisolated context, which Swift 6 mode rejects for a
-    /// MainActor-isolated static property.
+    /// filesystem (INV-7). Optional rather than defaulting to the
+    /// MainActor-isolated `defaultSnapshotPath`: a default-argument expression
+    /// is evaluated nonisolated, which Swift 6 rejects for that static property.
     func start(snapshotPath: URL? = nil) {
         let snapshotPath = snapshotPath ?? Self.defaultSnapshotPath
         if !localStarted {
@@ -245,32 +249,34 @@ final class PublishPipeline {
         guard !publisherStarted, viewModel.requiredICloudMode.allowsLiveWork else { return }
         publisherStarted = true
 
-        let container = CKContainer(identifier: CloudKitConstants.containerIdentifier)
-        let zoneID = CKRecordZone.ID(zoneName: CloudKitConstants.zoneName, ownerName: CKCurrentUserDefaultName)
-        let database = CKDatabaseAdapter(database: container.privateCloudDatabase)
-        let presenceClient = CKDevicePresenceClient(database: container.privateCloudDatabase, zoneID: zoneID)
-        guard let producer = Self.producerMetadata() else { return }
-        let coordinator = PublishCoordinator(
-            database: database,
-            zoneID: zoneID,
-            evidencePath: Self.publishEvidencePath(for: snapshotPath),
-            producerBuildNumber: producer.buildNumber,
-            cloudKitEnvironment: Self.signedCloudKitEnvironment(),
-            producerSourceRevision: producer.sourceRevision,
-            producerProjectSha256: producer.projectSha256
-        )
-        self.coordinator = coordinator
-        let presenceDirectory = DevicePresenceDirectoryStore(client: presenceClient)
-        self.presenceDirectory = presenceDirectory
-        Task { [weak self] in
-            _ = await presenceDirectory.start()
-            await self?.refreshPresence()
+        if coordinator == nil {
+            guard let producer = Self.producerMetadata() else { return }
+            let container = CKContainer(identifier: CloudKitConstants.containerIdentifier)
+            let zoneID = CKRecordZone.ID(zoneName: CloudKitConstants.zoneName, ownerName: CKCurrentUserDefaultName)
+            let database = CKDatabaseAdapter(database: container.privateCloudDatabase)
+            let presenceClient = CKDevicePresenceClient(database: container.privateCloudDatabase, zoneID: zoneID)
+            let coordinator = PublishCoordinator(
+                database: database,
+                zoneID: zoneID,
+                evidencePath: Self.publishEvidencePath(for: snapshotPath),
+                producerBuildNumber: producer.buildNumber,
+                cloudKitEnvironment: Self.signedCloudKitEnvironment(),
+                producerSourceRevision: producer.sourceRevision,
+                producerProjectSha256: producer.projectSha256
+            )
+            self.coordinator = coordinator
+            let presenceDirectory = DevicePresenceDirectoryStore(client: presenceClient)
+            self.presenceDirectory = presenceDirectory
+            Task { [weak self] in
+                _ = await presenceDirectory.start()
+                await self?.refreshPresence()
+            }
         }
 
-        let accountMonitor = makeAccountMonitor()
-        self.accountMonitor = accountMonitor
+        let resolvedAccountMonitor = accountMonitor ?? makeAccountMonitor()
+        accountMonitor = resolvedAccountMonitor
         Task { [weak self] in
-            await accountMonitor.start()
+            await resolvedAccountMonitor.start()
             self?.observationPipeline?.publishCurrentIfCommitted()
         }
     }
@@ -353,15 +359,21 @@ final class PublishPipeline {
         }
     }
 
-    private func publish(_ payload: SnapshotPayload, bankedObservation: BankedObservation?) async {
+    func publish(_ payload: SnapshotPayload, bankedObservation: BankedObservation? = nil) async {
         guard viewModel.requiredICloudMode.allowsLiveWork,
               viewModel.syncEnabled,
-              let coordinator, let accountMonitor
+              let accountMonitor
         else { return }
-        let status = await accountMonitor.lastKnownStatus
-        guard AccountStatusMonitor.publishingState(for: status) == .ready,
-              let operationID = viewModel.cloudSyncDidStart()
-        else { return }
+        var status = await accountMonitor.lastKnownStatus
+        if AccountStatusMonitor.publishingState(for: status) != .ready {
+            await accountMonitor.refresh()
+            status = await accountMonitor.lastKnownStatus
+        }
+        guard AccountStatusMonitor.publishingState(for: status) == .ready else {
+            viewModel.cloudSyncDidPause()
+            return
+        }
+        guard let coordinator, let operationID = viewModel.cloudSyncDidStart() else { return }
         do {
             let publishedAt = Date()
             let syncSource = LocalSyncSource.current

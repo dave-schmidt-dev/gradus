@@ -258,6 +258,10 @@ public enum BackgroundAgentStatusResolver {
     /// smallest gap that cannot be a single slow probe.
     public static let staleAfter: TimeInterval = 15 * 60
 
+    /// An in-progress status that has not advanced for this long is stale,
+    /// rather than showing an endless "collecting" state after the agent died.
+    public static let inFlightStaleAfter: TimeInterval = 3 * 60
+
     public static func state(
         registration: BackgroundAgentRegistration,
         agentStatus: BackgroundAgentStatusFile?,
@@ -274,7 +278,11 @@ public enum BackgroundAgentStatusResolver {
         }
 
         if let agentStatus, agentStatus.isInFlight {
-            return .refreshing(agentStatus)
+            return inFlightState(
+                agentStatus,
+                snapshotUpdatedAt: snapshotUpdatedAt,
+                now: now
+            )
         }
 
         // The bridge's own typed denial outranks provider text. Without it, a
@@ -284,8 +292,14 @@ public enum BackgroundAgentStatusResolver {
             return .fullDiskAccessDenied
         }
 
-        // Provider-attributed causes outrank a bare "degraded" or "stale":
-        // both of those describe the symptom, and only one of these names what
+        // A stale snapshot outranks provider-attributed text: an old error in
+        // the last good payload must not present as current sign-in guidance.
+        guard let snapshotUpdatedAt, now.timeIntervalSince(snapshotUpdatedAt) <= staleAfter else {
+            return .stale(lastRefresh: snapshotUpdatedAt)
+        }
+
+        // Provider-attributed causes outrank a bare "degraded":
+        // that describes the symptom, and only one of these names what
         // the user has to do about it.
         if let attributed = providerAttributedState(providers) {
             return attributed
@@ -297,11 +311,20 @@ public enum BackgroundAgentStatusResolver {
         if let agentStatus, agentStatus.phase == .failed || agentStatus.phase == .cancelled {
             return .stale(lastRefresh: snapshotUpdatedAt)
         }
+        return .running(lastRefresh: snapshotUpdatedAt)
+    }
 
-        guard let snapshotUpdatedAt, now.timeIntervalSince(snapshotUpdatedAt) <= staleAfter else {
+    private static func inFlightState(
+        _ agentStatus: BackgroundAgentStatusFile,
+        snapshotUpdatedAt: Date?,
+        now: Date
+    ) -> BackgroundAgentState {
+        guard let updatedAt = parseSnapshotISOTimestamp(agentStatus.updatedAt),
+              now.timeIntervalSince(updatedAt) <= inFlightStaleAfter
+        else {
             return .stale(lastRefresh: snapshotUpdatedAt)
         }
-        return .running(lastRefresh: snapshotUpdatedAt)
+        return .refreshing(agentStatus)
     }
 
     /// The first cause a provider's own typed failure text can name. Split out

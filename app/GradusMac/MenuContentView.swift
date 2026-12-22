@@ -42,7 +42,8 @@ struct MenuContentView: View {
         VStack(alignment: .leading, spacing: 10) {
             MenuHeader(
                 providers: visibleProviders,
-                localThreshold: viewModel.localWarningThresholdPercent
+                localThreshold: viewModel.localWarningThresholdPercent,
+                snapshotUpdatedAt: viewModel.updatedAt
             )
 
             MenuProviderListView(
@@ -149,6 +150,11 @@ struct MenuContentView: View {
                     }
                 }
                 .font(.caption)
+            case .paused:
+                Text(Self.syncPausedText)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("menu-sync-paused")
             case .idle, .synced:
                 Text(Self.lastSyncLabel(viewModel.lastSyncedAt) ?? "Not synced yet")
                     .font(.caption)
@@ -156,6 +162,8 @@ struct MenuContentView: View {
             }
         }
     }
+
+    static let syncPausedText = "iCloud unavailable, sync paused"
 
     /// The background-refresh half of "is what I'm looking at current".
     /// `cloudSyncStatus` above answers whether the *phone* has this data;
