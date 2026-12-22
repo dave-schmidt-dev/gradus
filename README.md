@@ -483,11 +483,6 @@ path. `app/Gradus.xcodeproj` is generated from `project.yml`; shared
 project/workspace/scheme files are committed and per-user Xcode state remains
 ignored.
 
-The Xcode Cloud administration modes of `allocate_identity.py`
-(`--list-result-bundles`, `--ci-artifact-id`, the validation-workflow and
-pin-destination modes) and `app/xcode_cloud_artifact.py` are retained, unused,
-until that script can be edited; do not start them.
-
 ### App icons
 
 The two platforms need **different artwork for the same design**, and the Mac
@@ -886,9 +881,9 @@ misdiagnosed three separate ways before a real read settled it. The rule: before
 parser, make one real read-only call through the registered broker consumer, commit the
 response shape as a fixture, and write the test against that fixture. A read-only ASC `GET`
 costs nothing and is not a publishing action; a wrong schema costs a submission queue wait.
-The same rule is why product/workflow questions here are settled by
-`bws-secret-exec gradus-app-store-connect -- --list-workflows` (or `--list-cloud-products`,
-`--list-app-records`) rather than by reasoning about what the API probably supports.
+The same rule is why App Store Connect record questions here are settled by
+`bws-secret-exec gradus-app-store-connect -- --list-app-records` (or `--list-beta-groups`,
+`--list-app-builds`) rather than by reasoning about what the API probably supports.
 
 ### Project layout
 
