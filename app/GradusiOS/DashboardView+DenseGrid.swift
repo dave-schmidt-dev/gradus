@@ -255,18 +255,22 @@ extension DashboardContent {
     ///
     /// The `showExhausted` preference still applies upstream — it filters the
     /// source array, so hiding them removes this section entirely.
+    @ViewBuilder
     var denseGrid: some View {
+        if tracksPublicationAge {
+            TimelineView(.everyMinute) { context in
+                denseGridContent(now: context.date)
+            }
+        } else {
+            denseGridContent(now: now)
+        }
+    }
+
+    private func denseGridContent(now: Date) -> some View {
         GeometryReader { geometry in
             let contentWidth = geometry.size.width - dashboardHorizontalInset * 2
-            let resolution = gridResolution(in: contentWidth)
-            let resolvedShowsReset = runtimeShowsReset(
-                inContentWidth: contentWidth,
-                columns: resolution.columns,
-                metrics: resolution.metrics,
-                scaledFixedColumnWidth: scaledFixedColumnWidth(
-                    for: resolution.metrics.rung, showsReset: true
-                )
-            )
+            let resolved = resolvedGrid(in: contentWidth)
+            let resolution = resolved.resolution
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     ProviderRowBalancedLayout(
@@ -278,7 +282,7 @@ extension DashboardContent {
                             ProviderDensityCard(
                                 provider: provider,
                                 now: now,
-                                showsReset: resolvedShowsReset,
+                                showsReset: resolved.showsReset,
                                 metrics: resolution.metrics
                             )
                             .contentShape(Rectangle())
@@ -289,7 +293,11 @@ extension DashboardContent {
                     }
                     .frame(width: contentWidth, alignment: .leading)
                     if !exhaustedProviders.isEmpty {
-                        exhaustedSection(metrics: resolution.metrics, contentWidth: contentWidth)
+                        exhaustedSection(
+                            metrics: resolution.metrics,
+                            contentWidth: contentWidth,
+                            now: now
+                        )
                     }
                 }
                 .padding(.horizontal, dashboardHorizontalInset)
@@ -305,6 +313,21 @@ extension DashboardContent {
                 viewModel.setAvailableCardColumns(maximum)
             }
         }
+    }
+
+    private func resolvedGrid(
+        in contentWidth: CGFloat
+    ) -> (resolution: GridResolution, showsReset: Bool) {
+        let resolution = gridResolution(in: contentWidth)
+        let showsReset = runtimeShowsReset(
+            inContentWidth: contentWidth,
+            columns: resolution.columns,
+            metrics: resolution.metrics,
+            scaledFixedColumnWidth: scaledFixedColumnWidth(
+                for: resolution.metrics.rung, showsReset: true
+            )
+        )
+        return (resolution, showsReset)
     }
 
     /// `viewModel.providers` already arrives in `rankedPartition` order with

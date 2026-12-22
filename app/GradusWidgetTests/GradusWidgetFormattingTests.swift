@@ -124,3 +124,91 @@ private func formattingSnapshot(
     #expect(reset?.contains("9:40") == true)
     #expect(reset?.contains("AM") == true)
 }
+
+@Test func smallWidgetPrefersFirstUsableProviderAfterAnErroredOne() {
+    let snapshot = WidgetSnapshot(
+        phoneSyncDate: formattingSnapshot().phoneSyncDate,
+        providers: [
+            WidgetProviderSnapshot(
+                providerName: "broken",
+                providerDisplayName: "Broken",
+                status: .error
+            ),
+            WidgetProviderSnapshot(
+                providerName: "codex",
+                providerDisplayName: "Codex",
+                status: .ok,
+                selectedWindow: WidgetWindowSnapshot(
+                    id: "weekly",
+                    label: "Weekly",
+                    percentLeft: 42,
+                    signalLevel: .green,
+                    resetDate: Date(timeIntervalSince1970: 1_788_010_800)
+                )
+            )
+        ]
+    )
+    let label = WidgetFormatting.accessibilityLabel(
+        snapshot: snapshot,
+        locale: Locale(identifier: "en_US"),
+        timeZone: formattingTimeZone,
+        calendar: Calendar(identifier: .gregorian)
+    )
+    #expect(WidgetFormatting.primaryProvider(in: snapshot)?.providerName == "codex")
+    #expect(label.contains("Codex"))
+    #expect(label.contains("42 percent remaining"))
+    #expect(!label.contains("Broken"))
+    #expect(!label.contains("unavailable"))
+}
+
+@Test func passedResetReplacesPercentageInWidgetLabel() {
+    let calendar = Calendar(identifier: .gregorian)
+    let snapshot = formattingSnapshot()
+    let resetDate = Date(timeIntervalSince1970: 1_788_010_800)
+    let before = WidgetFormatting.accessibilityLabel(
+        snapshot: snapshot,
+        now: resetDate.addingTimeInterval(-1),
+        locale: Locale(identifier: "en_US"),
+        timeZone: formattingTimeZone,
+        calendar: calendar
+    )
+    let after = WidgetFormatting.accessibilityLabel(
+        snapshot: snapshot,
+        now: resetDate.addingTimeInterval(1),
+        locale: Locale(identifier: "en_US"),
+        timeZone: formattingTimeZone,
+        calendar: calendar
+    )
+    #expect(before.contains("17 percent remaining"))
+    #expect(before.contains("resets"))
+    #expect(after.contains(resetPassedMessage))
+    #expect(!after.contains("17 percent remaining"))
+    #expect(!after.contains("resets"))
+}
+
+@Test func widgetUpdatedAgeUsesObservationDateAndFallsBackToSyncDate() {
+    let observation = Date(timeIntervalSince1970: 1_787_483_500)
+    let syncDate = Date(timeIntervalSince1970: 1_787_483_180)
+    let provider = WidgetProviderSnapshot(
+        providerName: "codex",
+        providerDisplayName: "Codex",
+        status: .ok,
+        selectedWindow: nil,
+        observationDate: observation
+    )
+    let legacy = WidgetProviderSnapshot(
+        providerName: "codex",
+        providerDisplayName: "Codex",
+        status: .ok,
+        selectedWindow: nil
+    )
+    #expect(
+        WidgetFormatting.updatedReferenceDate(provider: legacy, phoneSyncDate: syncDate) == syncDate
+    )
+    #expect(
+        WidgetFormatting.updatedReferenceDate(
+            provider: provider,
+            phoneSyncDate: syncDate
+        ) == observation
+    )
+}

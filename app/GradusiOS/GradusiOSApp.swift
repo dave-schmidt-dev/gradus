@@ -16,7 +16,6 @@ struct GradusiOSApp: App {
     private let subscriptionManager: CKSubscriptionManager?
     private let presenceLifecycle: DevicePresenceLifecycle
     private let uiTestFixture: GradusUITestFixture?
-    private let syncCrashGuard: SyncCrashGuard?
 
     struct CloudKitDependencies {
         let fetcher: CloudFetcher?
@@ -48,9 +47,6 @@ struct GradusiOSApp: App {
         let launchSampleMode = SampleDataMode.isEnabled(
             arguments: CommandLine.arguments, isDebugBuild: Self.isDebugBuild
         )
-        let syncCrashGuard: SyncCrashGuard? = Self.isUITesting || uiTestFixture != nil
-            ? nil : SyncCrashGuard(defaults: .standard)
-        self.syncCrashGuard = syncCrashGuard
         // UI fixtures are wholly deterministic. Keep the gate closed from
         // construction onward so no live lifecycle callback can overwrite a
         // fixture before SwiftUI's `.task` takes its UI-testing short path.
@@ -64,12 +60,6 @@ struct GradusiOSApp: App {
             try? cache.clear()
         }
         Self.seedCacheForUITestsIfRequested(into: cache)
-        if let syncCrashGuard {
-            Self.recoverCacheFromSyncCrashLoopIfNeeded(
-                syncCrashGuard: syncCrashGuard, cache: cache,
-                sampleMode: launchSampleMode, isUITesting: Self.isUITesting
-            )
-        }
 
         let dependencies = launchSampleMode || Self.isUITesting
             ? CloudKitDependencies.offline
@@ -95,8 +85,7 @@ struct GradusiOSApp: App {
             notificationAuthorizationSource: notificationAuthorizationSource,
             liveLifecycleGate: liveLifecycleGate,
             widgetSnapshotPublisher: widgetSnapshotPublisher,
-            syncWakeRecording: syncWakeRecording,
-            syncCrashGuard: syncCrashGuard
+            syncWakeRecording: syncWakeRecording
         )
         uiTestFixture?.apply(to: viewModel)
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -170,7 +159,6 @@ struct GradusiOSApp: App {
                 if phase == .background {
                     appDelegate.liveSceneDidEnterBackground()
                     presenceLifecycle.stop()
-                    syncCrashGuard?.clearMarkIfNoSyncRunning()
                     return
                 }
                 if phase == .active {

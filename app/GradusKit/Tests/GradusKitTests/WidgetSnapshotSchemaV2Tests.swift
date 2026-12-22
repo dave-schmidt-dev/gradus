@@ -35,6 +35,19 @@ private func schemaV2Provider(_ name: String, _ displayName: String) -> WidgetPr
     #expect(decoded.providerName == "codex")
 }
 
+@Test func widgetSnapshotDecodesLegacyV2WithoutObservationDate() throws {
+    let json = """
+    {"schema_version":2,"phone_sync_date":\(schemaV2ReferenceDate.timeIntervalSinceReferenceDate),
+    "providers":[{"provider_name":"codex","provider_display_name":"Codex","status":"ok"}]}
+    """
+    let data = try #require(json.data(using: .utf8))
+    let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: data)
+
+    #expect(decoded.providers.count == 1)
+    #expect(decoded.providers.first?.providerName == "codex")
+    #expect(decoded.providers.first?.observationDate == nil)
+}
+
 @Test func widgetSnapshotDecodesLegacySingleProviderPayload() throws {
     let legacy = WidgetSnapshot(
         schemaVersion: 1,

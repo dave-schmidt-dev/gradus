@@ -19,6 +19,34 @@ public enum WidgetProviderStatus: String, Codable, Equatable, Sendable {
     case error
 }
 
+/// Copy shown once a window's reset instant has passed and no newer observation
+/// has arrived yet.
+public let resetPassedMessage = "Reset passed, waiting for update"
+
+/// True when a known reset time is at or before `now`.
+public func resetHasPassed(resetDate: Date?, now: Date) -> Bool {
+    guard let resetDate else { return false }
+    return resetDate <= now
+}
+
+/// True when a provider window carries a parseable reset time already reached.
+public func windowResetHasPassed(_ window: ProviderWindow, now: Date) -> Bool {
+    guard let resetISO = window.resetISO,
+          let resetDate = ResetAlertDetector.parseInstant(resetISO)
+    else { return false }
+    return resetHasPassed(resetDate: resetDate, now: now)
+}
+
+/// True when the latest reset among a provider's depleted windows has passed.
+public func exhaustedResetHasPassed(_ windows: [ProviderWindow], now: Date) -> Bool {
+    let latest = windows
+        .filter { percentIsDepleted($0.percentLeft) }
+        .compactMap(\.resetISO)
+        .compactMap { ResetAlertDetector.parseInstant($0) }
+        .max()
+    return resetHasPassed(resetDate: latest, now: now)
+}
+
 /// Human-readable label normalization for standard quota window identifiers.
 public func normalizedWidgetWindowLabel(for id: String) -> String {
     let labels = [
@@ -141,24 +169,30 @@ public struct WidgetProviderSnapshot: Codable, Equatable, Sendable {
     public let providerDisplayName: String
     public let status: WidgetProviderStatus
     public let selectedWindow: WidgetWindowSnapshot?
+    /// Optional Mac observation instant for this provider. Older v2 files
+    /// decode with `nil`, and readers then fall back to the phone sync date.
+    public let observationDate: Date?
 
     enum CodingKeys: String, CodingKey {
         case providerName = "provider_name"
         case providerDisplayName = "provider_display_name"
         case status
         case selectedWindow = "selected_window"
+        case observationDate = "observation_date"
     }
 
     public init(
         providerName: String,
         providerDisplayName: String,
         status: WidgetProviderStatus,
-        selectedWindow: WidgetWindowSnapshot? = nil
+        selectedWindow: WidgetWindowSnapshot? = nil,
+        observationDate: Date? = nil
     ) {
         self.providerName = providerName
         self.providerDisplayName = providerDisplayName
         self.status = status
         self.selectedWindow = selectedWindow
+        self.observationDate = observationDate
     }
 }
 

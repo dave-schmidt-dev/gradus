@@ -79,16 +79,19 @@ public extension DashboardViewModel {
         case .restricted:
             iCloudAvailability = .restricted
             clearWidgetSnapshot()
-        case .couldNotDetermine, .temporarilyUnavailable:
+        case .temporarilyUnavailable:
             if !liveLifecycleNeedsRetry {
                 iCloudAvailability = .checkingICloud
             }
             clearWidgetSnapshot()
+        case .couldNotDetermine:
+            if !liveLifecycleNeedsRetry {
+                iCloudAvailability = .checkingICloud
+            }
         @unknown default:
             if !liveLifecycleNeedsRetry {
                 iCloudAvailability = .checkingICloud
             }
-            clearWidgetSnapshot()
         }
     }
 }

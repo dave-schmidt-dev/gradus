@@ -126,8 +126,6 @@ extension DashboardViewModel {
     static let syncLogger = Logger(subsystem: "com.zerodelta.gradus", category: "sync")
 
     private func performSync(using fetcher: CloudFetcher, attempt: FullSyncAttempt) async -> Bool {
-        syncCrashGuard?.begin()
-        defer { syncCrashGuard?.end() }
         isSyncing = true
         defer { isSyncing = false }
         do {
@@ -291,6 +289,13 @@ extension DashboardViewModel {
         let latest = allProviders
             .filter { $0.syncSource != nil }
             .max {
+                let lhsSnapshot = ResetAlertDetector.parseInstant($0.snapshotUpdatedAt)
+                    ?? $0.publishedAt
+                let rhsSnapshot = ResetAlertDetector.parseInstant($1.snapshotUpdatedAt)
+                    ?? $1.publishedAt
+                if lhsSnapshot != rhsSnapshot {
+                    return lhsSnapshot < rhsSnapshot
+                }
                 if $0.publishedAt != $1.publishedAt {
                     return $0.publishedAt < $1.publishedAt
                 }
@@ -298,17 +303,35 @@ extension DashboardViewModel {
             }
         connectedSource = latest?.syncSource
         connectedSourcePublishedAt = latest?.publishedAt
+        connectedSourceSnapshotUpdatedAt = latest.flatMap {
+            ResetAlertDetector.parseInstant($0.snapshotUpdatedAt)
+        }
     }
 
     var isWidgetPublicationAllowed: Bool {
         requiredICloudMode.allowsLiveWork && syncEnabled && accountStatus == .available
     }
 
+    var isWidgetAccountKnownUnavailable: Bool {
+        switch accountStatus {
+        case .noAccount, .restricted, .temporarilyUnavailable:
+            true
+        case .available, .couldNotDetermine:
+            false
+        @unknown default:
+            false
+        }
+    }
+
     func synchronizeWidgetSnapshot() {
-        guard isWidgetPublicationAllowed else {
+        if !requiredICloudMode.allowsLiveWork || !syncEnabled
+            || isWidgetAccountKnownUnavailable {
             clearWidgetSnapshot()
             return
         }
+        // A cold launch whose account status is still undetermined keeps the
+        // prior widget file instead of erasing it before discovery finishes.
+        guard isWidgetPublicationAllowed else { return }
         widgetSnapshotPublisher?.synchronize(
             providers: allProviders.filter {
                 !widgetExcludedProviderNames.contains($0.providerName)

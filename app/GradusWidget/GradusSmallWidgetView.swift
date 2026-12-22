@@ -59,7 +59,7 @@ public struct GradusSmallWidgetView: View {
         case .unavailable:
             message(title: "Usage unavailable", detail: "Open Gradus to refresh.")
         case let .current(snapshot):
-            current(snapshot)
+            current(snapshot, now: entry.date)
         }
     }
 
@@ -74,7 +74,7 @@ public struct GradusSmallWidgetView: View {
                 .fill(.secondary.opacity(0.16))
                 .frame(height: Self.railHeight)
             Spacer(minLength: 0)
-            Text("synced <1m ago")
+            Text("updated <1m ago")
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -102,57 +102,78 @@ public struct GradusSmallWidgetView: View {
     }
 
     @ViewBuilder
-    private func current(_ snapshot: WidgetSnapshot) -> some View {
-        if snapshot.status == .error || snapshot.selectedWindow == nil {
+    private func current(_ snapshot: WidgetSnapshot, now: Date) -> some View {
+        if let provider = WidgetFormatting.primaryProvider(in: snapshot),
+           let window = provider.selectedWindow {
+            providerContent(provider, window: window, snapshot: snapshot, now: now)
+        } else {
             message(title: "Usage unavailable", detail: "Open Gradus to refresh.")
-        } else if let window = snapshot.selectedWindow {
-            let signalColor = Color(signalLevel: window.signalLevel)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(snapshot.providerDisplayName)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(window.label)
+        }
+    }
+
+    private func providerContent(
+        _ provider: WidgetProviderSnapshot,
+        window: WidgetWindowSnapshot,
+        snapshot: WidgetSnapshot,
+        now: Date
+    ) -> some View {
+        let resetPassed = WidgetFormatting.resetPassed(window, now: now)
+        let signalColor = Color(signalLevel: window.signalLevel)
+        return VStack(alignment: .leading, spacing: 5) {
+            Text(provider.providerDisplayName)
+                .font(.headline)
+                .lineLimit(1)
+            Text(window.label)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            if resetPassed {
+                Text(resetPassedMessage)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
                 Text(WidgetFormatting.percent(window.percentLeft))
                     .font(.system(.title, design: .monospaced, weight: .bold))
                     .foregroundStyle(signalColor)
                     .minimumScaleFactor(0.75)
                 usageRail(percentLeft: window.percentLeft, color: signalColor)
-                Spacer(minLength: 0)
-                if let reset = WidgetFormatting.reset(
-                    window.resetDate,
-                    locale: locale,
-                    timeZone: timeZone,
-                    calendar: calendar
-                ) {
-                    Text(reset)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                syncAgeText(snapshot.phoneSyncDate)
+            }
+            Spacer(minLength: 0)
+            if !resetPassed,
+               let reset = WidgetFormatting.reset(
+                   window.resetDate,
+                   locale: locale,
+                   timeZone: timeZone,
+                   calendar: calendar
+               ) {
+                Text(reset)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(WidgetFormatting.accessibilityLabel(
-                snapshot: snapshot,
-                locale: locale,
-                timeZone: timeZone,
-                calendar: calendar
-            ))
+            updatedAgeText(provider.observationDate ?? snapshot.phoneSyncDate)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(WidgetFormatting.accessibilityLabel(
+            snapshot: snapshot,
+            now: now,
+            locale: locale,
+            timeZone: timeZone,
+            calendar: calendar
+        ))
     }
 
     @ViewBuilder
-    private func syncAgeText(_ phoneSyncDate: Date) -> some View {
+    private func updatedAgeText(_ date: Date) -> some View {
         if let syncAgeOverride {
             Text(syncAgeOverride)
         } else {
-            Text("synced \(phoneSyncDate, style: .relative) ago")
+            Text("updated \(date, style: .relative) ago")
         }
     }
 
@@ -208,7 +229,7 @@ public struct GradusMediumWidgetView: View {
         case .unavailable:
             message(title: "Usage unavailable", detail: "Open Gradus to refresh.")
         case let .current(snapshot):
-            current(snapshot)
+            current(snapshot, now: entry.date)
         }
     }
 
@@ -241,24 +262,32 @@ public struct GradusMediumWidgetView: View {
         .accessibilityLabel("\(title). \(detail)")
     }
 
-    private func current(_ snapshot: WidgetSnapshot) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+    private func current(_ snapshot: WidgetSnapshot, now: Date) -> some View {
+        let updatedProvider = WidgetFormatting.primaryProvider(in: snapshot)
+            ?? snapshot.providers.first
+        return VStack(alignment: .leading, spacing: 5) {
             HStack {
                 Text("Gradus")
                     .font(.headline)
                 Spacer()
-                syncAgeText(snapshot.phoneSyncDate)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
+                updatedAgeText(WidgetFormatting.updatedReferenceDate(
+                    provider: updatedProvider, phoneSyncDate: snapshot.phoneSyncDate
+                ))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
             }
             ForEach(snapshot.providers.prefix(WidgetSnapshot.maximumProviderCount), id: \.providerName) { provider in
-                providerRow(provider)
+                providerRow(provider, now: now)
             }
         }
     }
 
-    private func providerRow(_ provider: WidgetProviderSnapshot) -> some View {
+    private func providerRow(
+        _ provider: WidgetProviderSnapshot,
+        now: Date
+    ) -> some View {
         let window = provider.selectedWindow
+        let resetPassed = window.map { WidgetFormatting.resetPassed($0, now: now) } ?? false
         let color = window.map { Color(signalLevel: $0.signalLevel) } ?? .secondary
         return VStack(alignment: .leading, spacing: 3) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -272,15 +301,26 @@ public struct GradusMediumWidgetView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Text(window.map { WidgetFormatting.percent($0.percentLeft) } ?? "n/a")
-                    .font(.system(.caption, design: .monospaced, weight: .bold))
-                    .foregroundStyle(color)
+                if resetPassed {
+                    Text(resetPassedMessage)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                        .lineLimit(2)
+                } else {
+                    Text(window.map { WidgetFormatting.percent($0.percentLeft) } ?? "n/a")
+                        .font(.system(.caption, design: .monospaced, weight: .bold))
+                        .foregroundStyle(color)
+                }
             }
-            usageRail(percentLeft: window?.percentLeft, color: color)
+            if !resetPassed {
+                usageRail(percentLeft: window?.percentLeft, color: color)
+            }
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(WidgetFormatting.accessibilityLabel(
             provider: provider,
+            now: now,
             locale: locale,
             timeZone: timeZone,
             calendar: calendar
@@ -288,11 +328,11 @@ public struct GradusMediumWidgetView: View {
     }
 
     @ViewBuilder
-    private func syncAgeText(_ phoneSyncDate: Date) -> some View {
+    private func updatedAgeText(_ date: Date) -> some View {
         if let syncAgeOverride {
             Text(syncAgeOverride)
         } else {
-            Text("synced \(phoneSyncDate, style: .relative) ago")
+            Text("updated \(date, style: .relative) ago")
         }
     }
 

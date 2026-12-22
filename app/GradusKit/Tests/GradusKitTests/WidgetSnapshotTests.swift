@@ -119,6 +119,37 @@ private enum InjectedTemporaryDirectoryError: Error { case expected }
     #expect(decoded.selectedWindow == nil)
 }
 
+@Test func widgetSnapshotRoundTripsProviderObservationDate() throws {
+    let observationDate = referenceDate.addingTimeInterval(-120)
+    let original = WidgetSnapshot(
+        phoneSyncDate: referenceDate,
+        providers: [
+            WidgetProviderSnapshot(
+                providerName: "codex",
+                providerDisplayName: "Codex",
+                status: .ok,
+                selectedWindow: WidgetWindowSnapshot(
+                    id: "weekly",
+                    label: "Weekly",
+                    percentLeft: 42,
+                    signalLevel: .yellow,
+                    resetDate: referenceDate.addingTimeInterval(3600)
+                ),
+                observationDate: observationDate
+            )
+        ]
+    )
+    let data = try JSONEncoder().encode(original)
+    let decoded = try JSONDecoder().decode(WidgetSnapshot.self, from: data)
+    let object = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let providers = try #require(object["providers"] as? [[String: Any]])
+    let provider = try #require(providers.first)
+
+    #expect(decoded == original)
+    #expect(decoded.providers.first?.observationDate == observationDate)
+    #expect(provider["observation_date"] != nil)
+}
+
 @Test func widgetSnapshotRejectsUnknownSchemaVersion() throws {
     let json = """
     {

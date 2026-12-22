@@ -7,11 +7,18 @@ import SwiftUI
 struct SyncStatusLine: View {
     let source: SyncSource?
     let publishedAt: Date?
+    /// The Mac snapshot time when present; publication time only fills legacy
+    /// records that never carried or failed to parse `snapshotUpdatedAt`.
+    var snapshotUpdatedAt: Date?
     let now: Date
     var refreshFailed = false
     var isSyncing = false
     var accountAvailability: ICloudAvailabilityState = .available
     var isSampleMode = false
+
+    private var ageReferenceDate: Date? {
+        snapshotUpdatedAt ?? publishedAt
+    }
 
     var body: some View {
         if let renderedText {
@@ -58,19 +65,19 @@ struct SyncStatusLine: View {
             case .checkingICloud, .available:
                 break
             }
-            if isPublicationStale, let publishedAt {
-                return staleStatus(ageLabel(since: publishedAt, now: now))
+            if isPublicationStale, let referenceDate = ageReferenceDate {
+                return staleStatus(ageLabel(since: referenceDate, now: now))
             }
         }
         return healthyText
     }
 
     private var healthyText: String? {
-        switch (publishedAt, source?.computerName) {
-        case let (publishedAt?, computerName?):
-            "synced \(ageLabel(since: publishedAt, now: now)) ago · \(computerName)"
-        case let (publishedAt?, nil):
-            "synced \(ageLabel(since: publishedAt, now: now)) ago"
+        switch (ageReferenceDate, source?.computerName) {
+        case let (referenceDate?, computerName?):
+            "synced \(ageLabel(since: referenceDate, now: now)) ago · \(computerName)"
+        case let (referenceDate?, nil):
+            "synced \(ageLabel(since: referenceDate, now: now)) ago"
         case let (nil, computerName?):
             computerName
         case (nil, nil):
@@ -79,13 +86,13 @@ struct SyncStatusLine: View {
     }
 
     private var isPublicationStale: Bool {
-        guard !isSampleMode, source != nil, let publishedAt else { return false }
-        return now.timeIntervalSince(publishedAt) >= staleThresholdSeconds
+        guard !isSampleMode, source != nil, let referenceDate = ageReferenceDate else { return false }
+        return now.timeIntervalSince(referenceDate) >= staleThresholdSeconds
     }
 
     private func ageAwareStatus(_ prefix: String) -> String {
-        guard let publishedAt else { return prefix }
-        let age = ageLabel(since: publishedAt, now: now)
+        guard let referenceDate = ageReferenceDate else { return prefix }
+        let age = ageLabel(since: referenceDate, now: now)
         return isPublicationStale ? staleStatus(age, detail: prefix) : "\(prefix) · \(age) ago"
     }
 
@@ -98,8 +105,8 @@ struct SyncStatusLine: View {
 
     private var accessibilityDescription: String {
         let sourceDescription = source.map { " from \($0.computerName)" } ?? ""
-        guard let publishedAt else { return renderedText ?? "" }
-        let age = ageLabel(since: publishedAt, now: now)
+        guard let referenceDate = ageReferenceDate else { return renderedText ?? "" }
+        let age = ageLabel(since: referenceDate, now: now)
         let ageDescription = isPublicationStale ? "is stale and \(age) old" : "was \(age) ago"
         let publication = "The publication\(sourceDescription) \(ageDescription)."
         if !isSampleMode, isSyncing {

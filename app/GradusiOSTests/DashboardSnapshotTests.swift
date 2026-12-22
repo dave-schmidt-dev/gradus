@@ -65,7 +65,7 @@ final class DashboardSnapshotTests: XCTestCase {
         assertSampleProviders(providers)
         let viewModel = makeViewModel(providers: providers)
         XCTAssertEqual(viewModel.heroProvider?.providerName, "gemini")
-        let view = DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn)
+        let view = DashboardContent(viewModel: viewModel, now: snapshotNowBeforeResets, layout: .denseSingleColumn)
         assertIOSSnapshot(
             of: view,
             as: .image(layout: .fixed(width: 393, height: 852), traits: UITraitCollection(userInterfaceStyle: .light)),
@@ -80,7 +80,7 @@ final class DashboardSnapshotTests: XCTestCase {
         assertSampleProviders(providers)
         let viewModel = makeViewModel(providers: providers)
         XCTAssertEqual(viewModel.heroProvider?.providerName, "gemini")
-        let view = DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn)
+        let view = DashboardContent(viewModel: viewModel, now: snapshotNowBeforeResets, layout: .denseSingleColumn)
         assertIOSSnapshot(
             of: view,
             as: .image(layout: .fixed(width: 393, height: 852), traits: UITraitCollection(userInterfaceStyle: .dark)),
@@ -117,11 +117,12 @@ final class DashboardSnapshotTests: XCTestCase {
     ) {
         let viewModel = makeViewModel(providers: dashboardSampleProviders(), test: testName)
         viewModel.connectedSource = SyncSource(computerName: "test-mac", userName: "test")
-        viewModel.connectedSourcePublishedAt = dashboardSnapshotFixedNow.addingTimeInterval(-482 * 3600)
+        viewModel.connectedSourcePublishedAt = snapshotNowBeforeResets.addingTimeInterval(-482 * 3600)
+        viewModel.connectedSourceSnapshotUpdatedAt = viewModel.connectedSourcePublishedAt
         viewModel.isSyncing = isSyncing
         let view = DashboardContent(
             viewModel: viewModel,
-            now: dashboardSnapshotFixedNow,
+            now: snapshotNowBeforeResets,
             layout: .denseSingleColumn
         )
 
@@ -151,7 +152,7 @@ final class DashboardSnapshotTests: XCTestCase {
         XCTAssertTrue(levels.contains(.green))
         XCTAssertTrue(levels.contains(.red))
         let viewModel = makeViewModel(providers: providers)
-        let view = DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn)
+        let view = DashboardContent(viewModel: viewModel, now: snapshotNowBeforeResets, layout: .denseSingleColumn)
         assertIOSSnapshot(
             of: view,
             as: .image(layout: .fixed(width: 393, height: 400), traits: UITraitCollection(userInterfaceStyle: .light)),
@@ -188,12 +189,24 @@ final class DashboardSnapshotTests: XCTestCase {
             }
         )
         let viewModel = makeViewModel(providers: providers)
-        let view = DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn)
+        let view = DashboardContent(viewModel: viewModel, now: snapshotNowBeforeResets, layout: .denseSingleColumn)
         assertIOSSnapshot(
             of: view,
             as: .image(layout: .fixed(width: 393, height: 520), traits: UITraitCollection(userInterfaceStyle: .light)),
             record: dashboardSnapshotRecording,
             testName: "dashboardTruncatesPercentagesRatherThanRounding"
+        )
+    }
+
+    /// The same fixtures after their resets: no old percentage may remain.
+    @MainActor
+    func testDashboardShowsPassedResetsWithoutOldReadings() {
+        let viewModel = makeViewModel(providers: dashboardSampleProviders() + [exhaustedProvider(named: "vibe")])
+        assertIOSSnapshot(
+            of: DashboardContent(viewModel: viewModel, now: dashboardSnapshotFixedNow, layout: .denseSingleColumn),
+            as: .image(layout: .fixed(width: 393, height: 760), traits: UITraitCollection(userInterfaceStyle: .light)),
+            record: dashboardSnapshotRecording,
+            testName: "dashboardPassedResets"
         )
     }
 
@@ -241,7 +254,7 @@ final class DashboardSnapshotTests: XCTestCase {
         assertIOSSnapshot(
             of: DashboardContent(
                 viewModel: viewModel,
-                now: dashboardSnapshotFixedNow,
+                now: snapshotNowBeforeResets,
                 layout: .denseSingleColumn,
                 density: .compact
             ),
@@ -253,7 +266,7 @@ final class DashboardSnapshotTests: XCTestCase {
         assertIOSSnapshot(
             of: DashboardContent(
                 viewModel: viewModel,
-                now: dashboardSnapshotFixedNow,
+                now: snapshotNowBeforeResets,
                 layout: .denseGrid,
                 density: .compact
             ),

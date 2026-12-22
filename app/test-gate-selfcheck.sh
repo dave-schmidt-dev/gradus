@@ -1121,8 +1121,8 @@ for ((index = 0; index < leg_count; index++)); do
     iphone_leg_index="$index"
   fi
 done
-[[ "$iphone_leg_index" -ge 0 && "${COUNTING_LEG_MINIMUMS[iphone_leg_index]}" -eq 357 ]] ||
-  fail "iPhone integrated-gate floor must remain exactly 357"
+[[ "$iphone_leg_index" -ge 0 && "${COUNTING_LEG_MINIMUMS[iphone_leg_index]}" -eq 363 ]] ||
+  fail "iPhone integrated-gate floor must remain exactly 363"
 iphone_ui_block="$(sed -n '/assert_counting_leg "GradusiOSUI"/,/CODE_SIGNING_ALLOWED=NO/p' "$GATE_SCRIPT")"
 [[ "$iphone_ui_block" == *"-only-testing:GradusiOSUITests"* ]] ||
   fail "dedicated iPhone UI leg is missing its explicit selector"

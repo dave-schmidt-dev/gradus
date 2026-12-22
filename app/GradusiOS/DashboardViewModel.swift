@@ -57,6 +57,9 @@ public final class DashboardViewModel: ObservableObject {
     @Published public internal(set) var lastSyncedAt: Date?
     @Published public internal(set) var connectedSource: SyncSource?
     @Published public internal(set) var connectedSourcePublishedAt: Date?
+    /// The Mac snapshot timestamp (`snapshotUpdatedAt`) for the connected
+    /// source, which the header ages instead of the CloudKit publish date.
+    @Published public internal(set) var connectedSourceSnapshotUpdatedAt: Date?
     @Published public private(set) var requiredICloudMode: RequiredICloudMode = .confirmed
     @Published public internal(set) var iCloudAvailability: ICloudAvailabilityState = .checkingICloud
     @Published public internal(set) var liveLifecycleNeedsRetry = false
@@ -213,7 +216,6 @@ public final class DashboardViewModel: ObservableObject {
     let resetNotificationScheduler: ResetNotificationScheduling?
     let notificationAuthorizationSource: NotificationAuthorizationSource?
     let liveLifecycleGate: LiveLifecycleGate?
-    let syncCrashGuard: SyncCrashGuard?
     let widgetSnapshotPublisher: WidgetSnapshotPublisher?
     let syncWakeRecording: any SyncWakeRecording
     let sharedDeltaRead = SharedDeltaRead()
@@ -313,8 +315,7 @@ public final class DashboardViewModel: ObservableObject {
         syncWakeRecording: any SyncWakeRecording = NoopSyncWakeRecording(),
         initialAccountStatus: CKAccountStatus = .couldNotDetermine,
         userDefaults: UserDefaults = .standard,
-        syncFetchTimeoutSeconds: TimeInterval = SyncDeadline.foregroundFetchSeconds,
-        syncCrashGuard: SyncCrashGuard? = nil
+        syncFetchTimeoutSeconds: TimeInterval = SyncDeadline.foregroundFetchSeconds
     ) {
         self.cache = cache
         self.fetcher = fetcher
@@ -325,7 +326,6 @@ public final class DashboardViewModel: ObservableObject {
         self.resetNotificationScheduler = resetNotificationScheduler
         self.notificationAuthorizationSource = notificationAuthorizationSource
         self.liveLifecycleGate = liveLifecycleGate
-        self.syncCrashGuard = syncCrashGuard
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
         self.syncWakeRecording = syncWakeRecording
         self.userDefaults = userDefaults

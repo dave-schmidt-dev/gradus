@@ -18,23 +18,35 @@ import SwiftUI
 struct ProviderDetailView: View {
     let provider: ProviderStatus
     let now: Date
+    private let tracksClock: Bool
 
-    init(provider: ProviderStatus, now: Date = Date()) {
+    init(provider: ProviderStatus, tracksClock: Bool = false, now: Date = Date()) {
         self.provider = provider
         self.now = now
+        self.tracksClock = tracksClock
     }
 
     var body: some View {
+        if tracksClock {
+            TimelineView(.everyMinute) { context in
+                detail(now: context.date)
+            }
+        } else {
+            detail(now: now)
+        }
+    }
+
+    private func detail(now: Date) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text(provider.providerDisplayName)
                     .font(.title2.bold())
 
-                windowsBody
+                windowsBody(now: now)
 
                 Divider()
 
-                Text(observedFooterText)
+                Text(observedFooterText(now: now))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -44,11 +56,11 @@ struct ProviderDetailView: View {
     }
 
     @ViewBuilder
-    private var windowsBody: some View {
+    private func windowsBody(now: Date) -> some View {
         if !provider.windows.isEmpty || creditSummary != nil {
             VStack(alignment: .leading, spacing: 12) {
                 ForEach(Array(provider.windows.enumerated()), id: \.offset) { _, window in
-                    windowCard(window)
+                    windowCard(window, now: now)
                 }
                 if let credit = creditSummary {
                     Text(credit)
@@ -94,34 +106,52 @@ struct ProviderDetailView: View {
     }
 
     @ViewBuilder
-    private func windowCard(_ window: ProviderWindow) -> some View {
-        let color = SignalColor.forWindow(window)
-
-        VStack(alignment: .leading, spacing: 6) {
-            Text(ProviderWindowLabel.label(for: window.id))
-                .font(.headline)
-
-            HStack {
-                UsageBar(window: window, color: color)
-                Text(percentDisplay(window.percentLeft))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(color)
+    private func windowCard(_ window: ProviderWindow, now: Date) -> some View {
+        if windowResetHasPassed(window, now: now) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(ProviderWindowLabel.label(for: window.id))
+                    .font(.headline)
+                Text(resetPassedMessage)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            .padding(12)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(.secondary.opacity(0.3), lineWidth: 1)
+            )
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(ProviderWindowLabel.label(for: window.id)), \(resetPassedMessage)")
+        } else {
+            let color = SignalColor.forWindow(window)
 
-            HStack(spacing: 12) {
-                if let resetISO = window.resetISO {
-                    Text("reset \(friendlyResetDate(resetISO, now: now) ?? resetISO)")
+            VStack(alignment: .leading, spacing: 6) {
+                Text(ProviderWindowLabel.label(for: window.id))
+                    .font(.headline)
+
+                HStack {
+                    UsageBar(window: window, color: color)
+                    Text(percentDisplay(window.percentLeft))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(color)
                 }
-                Text(paceLabel(for: window))
+
+                HStack(spacing: 12) {
+                    if let resetISO = window.resetISO {
+                        Text("reset \(friendlyResetDate(resetISO, now: now) ?? resetISO)")
+                    }
+                    Text(paceLabel(for: window))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
-            .font(.caption)
-            .foregroundStyle(.secondary)
+            .padding(12)
+            .overlay(
+                RoundedRectangle(cornerRadius: 10)
+                    .stroke(.secondary.opacity(0.3), lineWidth: 1)
+            )
         }
-        .padding(12)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .stroke(.secondary.opacity(0.3), lineWidth: 1)
-        )
     }
 
     /// Renders `freshness(observedAt:now:)`'s result as plain text -- the
@@ -129,7 +159,7 @@ struct ProviderDetailView: View {
     /// carries no numeric age of its own (it just means "under the stale
     /// threshold"), so it reads as "just now" rather than a fabricated
     /// number; `.stale`'s `ageDisplay` and `.unknown` render as-is.
-    private var observedFooterText: String {
+    private func observedFooterText(now: Date) -> String {
         switch freshness(observedAt: provider.observedAt, now: now) {
         case .fresh:
             "observed: just now"

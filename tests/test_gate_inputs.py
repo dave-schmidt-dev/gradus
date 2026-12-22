@@ -61,6 +61,13 @@ def test_every_gate_leg_input_pattern_matches_a_tracked_file() -> None:
     assert not failures, "\n".join(failures)
 
 
+def test_no_leg_exceeds_the_release_tool_pattern_limit() -> None:
+    """release_tools rejects the whole adapter when one leg lists over 64 patterns."""
+    legs = _load_gate_legs()["legs"]
+    over = {name: len(leg["inputs"]) for name, leg in legs.items() if len(leg["inputs"]) > 64}
+    assert not over
+
+
 def test_pytest_leg_covers_hook_config_fixtures_launchd_and_xcschemes() -> None:
     """The pytest leg must hash hook, lint, launchd, fixture, and scheme inputs it tests."""
     tracked = _tracked_files()

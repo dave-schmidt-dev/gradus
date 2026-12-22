@@ -145,7 +145,7 @@ struct DashboardContent: View {
     let initialWarningAlertsPending: Bool
     /// Live dashboards update only the header's age on a minute schedule.
     /// Direct content snapshots keep their explicit `now` value.
-    private let tracksPublicationAge: Bool
+    let tracksPublicationAge: Bool
 
     // The grid must resolve its column count before the child WindowRows are
     // installed. Keep the same compile-time style mapping as WindowRow here;
@@ -244,7 +244,11 @@ struct DashboardContent: View {
         }
         .navigationDestination(item: $selectedProviderName) { providerName in
             if let provider = viewModel.providers.first(where: { $0.providerName == providerName }) {
-                ProviderDetailView(provider: provider, now: now)
+                ProviderDetailView(
+                    provider: provider,
+                    tracksClock: tracksPublicationAge,
+                    now: now
+                )
             }
         }
         .sheet(isPresented: $showingSettings) {
@@ -273,6 +277,7 @@ struct DashboardContent: View {
         SyncStatusLine(
             source: viewModel.connectedSource,
             publishedAt: viewModel.connectedSourcePublishedAt,
+            snapshotUpdatedAt: viewModel.connectedSourceSnapshotUpdatedAt,
             now: statusNow,
             refreshFailed: viewModel.lastSyncFailed,
             isSyncing: viewModel.isSyncing,

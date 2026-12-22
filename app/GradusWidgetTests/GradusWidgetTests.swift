@@ -223,11 +223,23 @@ private func walkthroughWidgetView(state: GradusWidgetEntry.State) -> some View 
     #expect(provider.entry() == GradusWidgetEntry(date: widgetNow, state: .current(snapshot)))
 }
 
-@Test func timelineRequestsNoEarlierThanThirtyMinutes() {
-    let provider = WidgetTimelineProvider(snapshotLoader: { widgetSnapshot() }, now: { widgetNow })
+@Test func timelineRequestsNoEarlierThanThirtyMinutesAndAddsResetEntries() throws {
+    let snapshot = widgetSnapshot()
+    let resetDate = try #require(snapshot.providers.first?.selectedWindow?.resetDate)
+    let provider = WidgetTimelineProvider(snapshotLoader: { snapshot }, now: { widgetNow })
     let timeline = provider.timeline()
     #expect(timeline.policy == .after(widgetNow.addingTimeInterval(30 * 60)))
+    #expect(timeline.entries.map(\.date) == [widgetNow, resetDate])
+    #expect(timeline.entries.allSatisfy { $0.state == .current(snapshot) })
+}
+
+@Test func timelineSkipsResetEntriesAlreadyPassed() throws {
+    let resetDate = widgetNow.addingTimeInterval(-60)
+    let snapshot = widgetSnapshot(resetDate: resetDate)
+    let provider = WidgetTimelineProvider(snapshotLoader: { snapshot }, now: { widgetNow })
+    let timeline = provider.timeline()
     #expect(timeline.entries.count == 1)
+    #expect(timeline.entries.first?.date == widgetNow)
 }
 
 @Test func galleryMetadataSupportsSmallAndMediumFamilies() {

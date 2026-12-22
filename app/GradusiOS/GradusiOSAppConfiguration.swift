@@ -186,7 +186,6 @@ extension GradusiOSApp {
                     }
                 )
             } : nil
-        let syncCrashGuard = viewModel.syncCrashGuard
         return BackgroundRefreshCoordinator(
             scheduler: scheduler, recording: viewModel.syncWakeRecording,
             isEligible: { [weak delegate, weak viewModel] in
@@ -199,10 +198,7 @@ extension GradusiOSApp {
                 guard let viewModel else { return .cancelled }
                 return await viewModel.handleScheduledBackgroundRefresh()
             },
-            register: register,
-            onExpiration: {
-                syncCrashGuard?.clearMarkForBackgroundExpiration()
-            }
+            register: register
         )
     }
 
@@ -212,28 +208,6 @@ extension GradusiOSApp {
         #else
             false
         #endif
-    }
-
-    /// Clears the live cache only after three consecutive processes started a
-    /// sync and never finished it. Sample mode and UI fixtures never clear.
-    @discardableResult
-    static func recoverCacheFromSyncCrashLoopIfNeeded(
-        syncCrashGuard: SyncCrashGuard,
-        cache: FileLocalCacheStore,
-        sampleMode: Bool,
-        isUITesting: Bool
-    ) -> Bool {
-        guard !sampleMode, !isUITesting,
-              syncCrashGuard.interruptedCount >= SyncCrashGuard.interruptedLaunchThreshold
-        else { return false }
-        do {
-            try cache.clear()
-        } catch {
-            return false
-        }
-        syncCrashGuard.resetCount()
-        DashboardViewModel.syncLogger.error("Cleared cached sync state after 3 interrupted syncs")
-        return true
     }
 
     /// True whenever a UITest has seeded the offline cache (see above). Also

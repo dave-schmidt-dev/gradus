@@ -29,7 +29,11 @@ extension DashboardContent {
         )
     }
 
-    func exhaustedSection(metrics: DensityMetrics, contentWidth: CGFloat) -> some View {
+    func exhaustedSection(
+        metrics: DensityMetrics,
+        contentWidth: CGFloat,
+        now: Date
+    ) -> some View {
         VStack(alignment: .leading, spacing: metrics.exhaustedGap) {
             Text("Exhausted")
                 .font(metrics.exhaustedHeaderFont)
@@ -41,7 +45,7 @@ extension DashboardContent {
                 spacing: metrics.exhaustedGap
             ) {
                 ForEach(exhaustedProviders, id: \.providerName) { provider in
-                    exhaustedCell(provider, metrics: metrics)
+                    exhaustedCell(provider, metrics: metrics, now: now)
                 }
             }
         }
@@ -79,15 +83,22 @@ extension DashboardContent {
     /// Still tappable through to the detail view: compact is about how much
     /// the row costs on screen, not about withholding the full breakdown from
     /// anyone who wants it.
-    private func exhaustedCell(_ provider: ProviderStatus, metrics: DensityMetrics) -> some View {
-        VStack(alignment: .leading, spacing: metrics.exhaustedLineGap) {
+    private func exhaustedCell(
+        _ provider: ProviderStatus,
+        metrics: DensityMetrics,
+        now: Date
+    ) -> some View {
+        let resetText = exhaustedResetHasPassed(provider.windows, now: now)
+            ? resetPassedMessage
+            : (CrossSurfaceParity.exhaustedResetLabel(provider.windows, now: now) ?? "reset unknown")
+        return VStack(alignment: .leading, spacing: metrics.exhaustedLineGap) {
             Text(provider.providerDisplayName)
                 .font(metrics.exhaustedTitleFont)
                 // At accessibility sizes, a one-column iPhone can no longer
                 // fit a full provider name on one line. Let the cell grow
                 // rather than replace part of the name with an ellipsis.
                 .fixedSize(horizontal: false, vertical: true)
-            Text(CrossSurfaceParity.exhaustedResetLabel(provider.windows, now: now) ?? "reset unknown")
+            Text(resetText)
                 .font(metrics.exhaustedResetFont)
                 .foregroundStyle(.secondary)
                 // The solver prevents a second cramped column. A full reset

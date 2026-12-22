@@ -117,6 +117,11 @@ func assertIOSSnapshot<Value>(
 /// Matches SampleData.json publication timestamp.
 let dashboardSnapshotFixedNow = Date(timeIntervalSince1970: 1_786_219_200)
 
+/// July 20, 2026, before every reset date in `dashboardSampleProviders` and its
+/// siblings, so their rows show readings instead of "Reset passed". Weeks
+/// earlier, so reset labels keep the plain "Aug 5" form.
+let snapshotNowBeforeResets = Date(timeIntervalSince1970: 1_784_577_600)
+
 /// Opt in only while intentionally refreshing these baselines:
 /// OTHER_SWIFT_FLAGS='$(inherited) -D DASHBOARD_SNAPSHOT_RECORD'
 let dashboardSnapshotRecording: SnapshotTestingConfiguration.Record = {

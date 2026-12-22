@@ -69,10 +69,18 @@ public struct WidgetTimelineProvider: TimelineProvider {
     }
 
     public func timeline() -> Timeline<GradusWidgetEntry> {
-        let entry = entry()
+        let baseEntry = entry()
+        var entries = [baseEntry]
+        if case let .current(snapshot) = baseEntry.state {
+            let resetDates = Set(snapshot.providers.compactMap { $0.selectedWindow?.resetDate })
+                .filter { $0 > baseEntry.date }
+            entries.append(contentsOf: resetDates.sorted().map { resetDate in
+                GradusWidgetEntry(date: resetDate, state: .current(snapshot))
+            })
+        }
         return Timeline(
-            entries: [entry],
-            policy: .after(entry.date.addingTimeInterval(Self.refreshInterval))
+            entries: entries,
+            policy: .after(baseEntry.date.addingTimeInterval(Self.refreshInterval))
         )
     }
 

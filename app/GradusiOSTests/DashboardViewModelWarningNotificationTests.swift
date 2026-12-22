@@ -17,6 +17,26 @@ private final class RecordingWarningNotificationScheduler: WarningNotificationSc
     }
 }
 
+private func phoneWarningStatus(
+    _ name: String,
+    percentLeft: Double = 50,
+    paceDelta: Double? = -0.20,
+    isWarning: Bool = false,
+    ok: Bool = true
+) -> ProviderStatus {
+    ProviderStatus(
+        providerName: name, providerDisplayName: name, ok: ok, errorMessage: nil,
+        windows: [
+            ProviderWindow(
+                id: "weekly", percentLeft: percentLeft, resetISO: nil,
+                windowHours: 168, paceDelta: paceDelta
+            )
+        ],
+        data: [:], observedAt: nil, snapshotUpdatedAt: "2026-08-11T12:00:00Z",
+        publishedAt: Date(timeIntervalSince1970: 1_786_000_000), isWarning: isWarning
+    )
+}
+
 @Test func warningNotificationNamesProviderWindowAndPace() {
     let provider = ProviderStatus(
         providerName: "opencode-go", providerDisplayName: "OpenCode Go", ok: true,
@@ -69,7 +89,7 @@ private final class RecordingWarningNotificationScheduler: WarningNotificationSc
     let cache = syncTempCache()
     let scheduler = RecordingWarningNotificationScheduler()
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [makeStatus("codex", isWarning: true)], deletedProviderNames: [], newToken: nil)
+        .success(changed: [phoneWarningStatus("codex")], deletedProviderNames: [], newToken: nil)
     ])
     let viewModel = makeViewModel(cache: cache, fetcher: fetcher, warningNotificationScheduler: scheduler)
 
@@ -79,11 +99,88 @@ private final class RecordingWarningNotificationScheduler: WarningNotificationSc
 }
 
 @MainActor
+@Test func phoneThresholdAloneDecidesWarningTransition() async {
+    let cache = syncTempCache()
+    let scheduler = RecordingWarningNotificationScheduler()
+    let defaults = syncIsolatedDefaults()
+    defaults.set(5.0, forKey: DashboardViewModel.localWarningThresholdPercentKey)
+    let fetcher = MockZoneChangesFetcher(outcomes: [
+        .success(
+            changed: [phoneWarningStatus("codex", paceDelta: -0.06, isWarning: false)],
+            deletedProviderNames: [], newToken: nil
+        )
+    ])
+    let viewModel = makeViewModel(
+        cache: cache, fetcher: fetcher,
+        warningNotificationScheduler: scheduler, userDefaults: defaults
+    )
+
+    await viewModel.handleRemoteNotification()
+
+    #expect(scheduler.scheduledProviders == ["codex"])
+}
+
+@MainActor
+@Test func macFlaggedProviderAbovePhoneThresholdSendsNoWarning() async {
+    let cache = syncTempCache()
+    let scheduler = RecordingWarningNotificationScheduler()
+    let fetcher = MockZoneChangesFetcher(outcomes: [
+        .success(
+            changed: [phoneWarningStatus("codex", paceDelta: -0.05, isWarning: true)],
+            deletedProviderNames: [], newToken: nil
+        )
+    ])
+    let viewModel = makeViewModel(cache: cache, fetcher: fetcher, warningNotificationScheduler: scheduler)
+
+    await viewModel.handleRemoteNotification()
+
+    #expect(scheduler.scheduledProviders.isEmpty)
+}
+
+@MainActor
+@Test func windowWithoutPaceKeepsSharedBelowFortyFallback() async {
+    let cache = syncTempCache()
+    let scheduler = RecordingWarningNotificationScheduler()
+    let fetcher = MockZoneChangesFetcher(outcomes: [
+        .success(
+            changed: [phoneWarningStatus("codex", percentLeft: 39, paceDelta: nil)],
+            deletedProviderNames: [], newToken: nil
+        )
+    ])
+    let viewModel = makeViewModel(cache: cache, fetcher: fetcher, warningNotificationScheduler: scheduler)
+
+    await viewModel.handleRemoteNotification()
+
+    #expect(scheduler.scheduledProviders == ["codex"])
+}
+
+@MainActor
+@Test func movingTheThresholdSliderSendsNoWarningBurst() {
+    let cache = syncTempCache()
+    try? cache.saveCachedStatuses([phoneWarningStatus("codex", paceDelta: -0.02)], syncedAt: Date())
+    let scheduler = RecordingWarningNotificationScheduler()
+    let viewModel = makeViewModel(
+        cache: cache, fetcher: MockZoneChangesFetcher(outcomes: []),
+        warningNotificationScheduler: scheduler
+    )
+
+    viewModel.localWarningThresholdPercent = 5
+    viewModel.localWarningThresholdPercent = 4
+    viewModel.localWarningThresholdPercent = 3
+    viewModel.localWarningThresholdPercent = 2
+    viewModel.commitWarningThreshold()
+
+    #expect(scheduler.scheduledProviders.isEmpty)
+}
+
+@MainActor
 @Test func repeatedWarningUpdateDoesNotScheduleAnotherLocalNotification() async {
     let cache = syncTempCache()
-    try? cache.saveCachedStatuses([makeStatus("codex")], syncedAt: Date())
+    try? cache.saveCachedStatuses(
+        [phoneWarningStatus("codex", paceDelta: 0.10)], syncedAt: Date()
+    )
     let scheduler = RecordingWarningNotificationScheduler()
-    let warning = makeStatus("codex", isWarning: true)
+    let warning = phoneWarningStatus("codex")
     let fetcher = MockZoneChangesFetcher(outcomes: [
         .success(changed: [warning], deletedProviderNames: [], newToken: nil),
         .success(changed: [warning], deletedProviderNames: [], newToken: nil)
@@ -99,12 +196,14 @@ private final class RecordingWarningNotificationScheduler: WarningNotificationSc
 @MainActor
 @Test func clearThenWarningSchedulesANewLocalNotification() async {
     let cache = syncTempCache()
-    try? cache.saveCachedStatuses([makeStatus("codex")], syncedAt: Date())
+    try? cache.saveCachedStatuses(
+        [phoneWarningStatus("codex", paceDelta: 0.10)], syncedAt: Date()
+    )
     let scheduler = RecordingWarningNotificationScheduler()
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [makeStatus("codex", isWarning: true)], deletedProviderNames: [], newToken: nil),
-        .success(changed: [makeStatus("codex")], deletedProviderNames: [], newToken: nil),
-        .success(changed: [makeStatus("codex", isWarning: true)], deletedProviderNames: [], newToken: nil)
+        .success(changed: [phoneWarningStatus("codex")], deletedProviderNames: [], newToken: nil),
+        .success(changed: [phoneWarningStatus("codex", paceDelta: 0.10)], deletedProviderNames: [], newToken: nil),
+        .success(changed: [phoneWarningStatus("codex")], deletedProviderNames: [], newToken: nil)
     ])
     let viewModel = makeViewModel(cache: cache, fetcher: fetcher, warningNotificationScheduler: scheduler)
 
@@ -120,10 +219,10 @@ private final class RecordingWarningNotificationScheduler: WarningNotificationSc
     let defaults = syncIsolatedDefaults()
     defaults.set(false, forKey: DashboardViewModel.notificationsEnabledKey)
     let cache = syncTempCache()
-    try? cache.saveCachedStatuses([makeStatus("codex")], syncedAt: Date())
+    try? cache.saveCachedStatuses([phoneWarningStatus("codex", paceDelta: 0.10)], syncedAt: Date())
     let scheduler = RecordingWarningNotificationScheduler()
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [makeStatus("codex", isWarning: true)], deletedProviderNames: [], newToken: nil)
+        .success(changed: [phoneWarningStatus("codex")], deletedProviderNames: [], newToken: nil)
     ])
     let viewModel = makeViewModel(
         cache: cache, fetcher: fetcher, warningNotificationScheduler: scheduler, userDefaults: defaults
@@ -135,18 +234,18 @@ private final class RecordingWarningNotificationScheduler: WarningNotificationSc
 }
 
 @MainActor
-@Test func handleRemoteNotificationNoOpsWhenSyncDisabled() async {
-    let cache = syncTempCache()
+@Test func recoveringFromAFailedReadingIsNotANewWarning() async {
+    let scheduler = RecordingWarningNotificationScheduler()
     let fetcher = MockZoneChangesFetcher(outcomes: [
-        .success(changed: [makeStatus("codex")], deletedProviderNames: [], newToken: nil)
+        .success(changed: [phoneWarningStatus("codex")], deletedProviderNames: [], newToken: nil),
+        .success(changed: [phoneWarningStatus("codex", ok: false)], deletedProviderNames: [], newToken: nil),
+        .success(changed: [phoneWarningStatus("codex")], deletedProviderNames: [], newToken: nil)
     ])
-    let defaults = syncIsolatedDefaults()
-    defaults.set(false, forKey: DashboardViewModel.syncEnabledKey)
-    let viewModel = DashboardViewModel(cache: cache, zoneChangesFetcher: fetcher, userDefaults: defaults)
-    viewModel.updateAccountStatus(.available)
-    // Legacy false requires confirmation and must not start live work.
-    await viewModel.handleRemoteNotification()
-
-    #expect(viewModel.providers.isEmpty)
-    #expect(fetcher.tokensRequested.isEmpty)
+    let viewModel = makeViewModel(
+        cache: syncTempCache(), fetcher: fetcher, warningNotificationScheduler: scheduler
+    )
+    for _ in 0 ..< 3 {
+        await viewModel.handleRemoteNotification()
+    }
+    #expect(scheduler.scheduledProviders == ["codex"])
 }

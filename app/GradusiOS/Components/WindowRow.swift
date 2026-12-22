@@ -142,43 +142,64 @@ struct WindowRow: View {
     var body: some View {
         let color = SignalColor.forWindow(window)
 
-        Group {
-            if dynamicTypeSize >= .accessibility1 {
-                VStack(alignment: .leading, spacing: metrics.rowGap) {
-                    HStack(spacing: metrics.columnGap) {
-                        labelText
-                        Spacer(minLength: 0)
-                        percentText(color: color)
-                    }
-
-                    UsageBar(window: window, color: color, height: metrics.barHeight)
-                        .frame(maxWidth: .infinity)
-
-                    paceText
-                }
-            } else {
-                VStack(alignment: .leading, spacing: metrics.rowGap) {
-                    HStack(spacing: metrics.columnGap) {
-                        labelText
-                        UsageBar(window: window, color: color, height: metrics.barHeight)
-                        percentText(color: color)
-
-                        if showsReset {
-                            Text(resetText)
-                                .font(metrics.resetFont)
-                                .foregroundStyle(.tertiary)
-                                .lineLimit(1)
-                                .frame(width: scaledResetWidth, alignment: .trailing)
+        if resetPassed {
+            resetPassedRow
+                .frame(minHeight: metrics.rowHeight)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spokenLabel)
+        } else {
+            Group {
+                if dynamicTypeSize >= .accessibility1 {
+                    VStack(alignment: .leading, spacing: metrics.rowGap) {
+                        HStack(spacing: metrics.columnGap) {
+                            labelText
+                            Spacer(minLength: 0)
+                            percentText(color: color)
                         }
-                    }
 
-                    paceText
+                        UsageBar(window: window, color: color, height: metrics.barHeight)
+                            .frame(maxWidth: .infinity)
+
+                        paceText
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: metrics.rowGap) {
+                        HStack(spacing: metrics.columnGap) {
+                            labelText
+                            UsageBar(window: window, color: color, height: metrics.barHeight)
+                            percentText(color: color)
+
+                            if showsReset {
+                                Text(resetText)
+                                    .font(metrics.resetFont)
+                                    .foregroundStyle(.tertiary)
+                                    .lineLimit(1)
+                                    .frame(width: scaledResetWidth, alignment: .trailing)
+                            }
+                        }
+
+                        paceText
+                    }
                 }
             }
+            .frame(minHeight: metrics.rowHeight)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spokenLabel)
         }
-        .frame(minHeight: metrics.rowHeight)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(spokenLabel)
+    }
+
+    var resetPassed: Bool {
+        windowResetHasPassed(window, now: now)
+    }
+
+    private var resetPassedRow: some View {
+        HStack(alignment: .firstTextBaseline, spacing: metrics.columnGap) {
+            labelText
+            Text(resetPassedMessage)
+                .font(metrics.labelFont)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     /// Below the bar rather than a fifth fixed column, matching Mac's
@@ -246,6 +267,7 @@ struct WindowRow: View {
     /// parse it, matching `ProviderDetailView` — showing the unparsed value is
     /// more honest than showing nothing when a provider emits an odd format.
     var resetText: String {
+        if resetPassed { return resetPassedMessage }
         guard let resetISO = window.resetISO else { return "" }
         return friendlyResetDate(resetISO, now: now) ?? resetISO
     }
@@ -255,6 +277,7 @@ struct WindowRow: View {
     /// times.
     var spokenLabel: String {
         let label = ProviderWindowLabel.label(for: window.id)
+        if resetPassed { return "\(label), \(resetPassedMessage)" }
         let percent = percentDisplay(window.percentLeft, suffix: " percent remaining")
         let pace = paceLabel(for: window)
         guard !resetText.isEmpty else { return "\(label), \(percent), \(pace)" }

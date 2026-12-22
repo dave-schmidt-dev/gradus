@@ -50,9 +50,7 @@ extension DashboardViewModel {
         allowRetryOnExpiredToken: Bool,
         attempt: IncrementalSyncAttempt
     ) async -> BackgroundRefreshReadOutcome {
-        syncCrashGuard?.begin()
-        defer { syncCrashGuard?.end() }
-        return await performIncrementalSyncBody(
+        await performIncrementalSyncBody(
             using: fetcher, token: token,
             allowRetryOnExpiredToken: allowRetryOnExpiredToken, attempt: attempt
         )
@@ -211,6 +209,7 @@ extension DashboardViewModel {
         evaluateResetStatuses([])
         connectedSource = nil
         connectedSourcePublishedAt = nil
+        connectedSourceSnapshotUpdatedAt = nil
         lastSyncedAt = nil
         lastSyncFailed = false
         clearWidgetSnapshot()
@@ -348,12 +347,36 @@ extension DashboardViewModel {
             previous.map { ($0.providerName, $0) }, uniquingKeysWith: { _, latest in latest }
         )
         for status in current {
-            if status.isWarning, !(previousByName[status.providerName]?.isWarning ?? false) {
+            let nowWarns = status.ok
+                && Self.windowsNeedPhoneWarning(status, threshold: localWarningThresholdPercent)
+            // Judged on the windows alone: a failed reading carries the last
+            // good ones, and recovering from it is not a new warning.
+            let previouslyWarned = previousByName[status.providerName].map {
+                Self.windowsNeedPhoneWarning($0, threshold: localWarningThresholdPercent)
+            } ?? false
+            if nowWarns, !previouslyWarned {
                 warningNotificationScheduler?.scheduleWarningNotification(
                     for: status, thresholdPercent: localWarningThresholdPercent
                 )
             }
             previousByName[status.providerName] = status
+        }
+    }
+
+    /// Phone-side warning rule: the configured pace threshold decides windows
+    /// that have pace, while windows without pace keep the shared ramp's
+    /// below-40%-remaining fallback. The Mac's stored `isWarning` is ignored,
+    /// and so is `rankingNeedsAttention` (which ORs that flag in).
+    static func windowsNeedPhoneWarning(
+        _ provider: ProviderStatus,
+        threshold: Double
+    ) -> Bool {
+        provider.windows.contains { window in
+            guard percentIsValid(window.percentLeft) else { return false }
+            if let paceDelta = window.paceDelta, paceDelta.isFinite {
+                return localIsUrgent(window, threshold: threshold)
+            }
+            return windowWarns(window)
         }
     }
 }

@@ -32,6 +32,9 @@ final class WidgetSnapshotPublisher {
     private let store: any WidgetSnapshotStore
     private let timelineReloader: any WidgetTimelineReloading
     private let diagnosticHandler: ((Diagnostic) -> Void)?
+    /// Sync date shown by the last timeline reload this process requested.
+    private var lastReloadSyncDate: Date?
+    private static let minimumReloadInterval: TimeInterval = 15 * 60
 
     init(
         store: any WidgetSnapshotStore,
@@ -80,7 +83,9 @@ final class WidgetSnapshotPublisher {
         )
     }
 
-    /// Writes and reloads only when the reduced projection actually changes.
+    /// Writes every changed snapshot, but spends the widget's limited reload
+    /// budget only when a reading changes or fifteen minutes have passed. New
+    /// observation times alone would otherwise reload it on every sync.
     func synchronize(
         providers: [ProviderStatus],
         phoneSyncDate: Date?,
@@ -106,18 +111,37 @@ final class WidgetSnapshotPublisher {
                     providerName: provider.providerName,
                     providerDisplayName: provider.providerDisplayName,
                     status: status(for: provider, localWarningThreshold: localWarningThreshold),
-                    selectedWindow: selectWidgetWindowSnapshot(from: provider.windows)
+                    selectedWindow: selectWidgetWindowSnapshot(from: provider.windows),
+                    observationDate: provider.observedAt.flatMap(ResetAlertDetector.parseInstant)
                 )
             }
         )
-        guard store.loadSnapshot() != snapshot else { return }
+        let existing = store.loadSnapshot()
+        guard existing != snapshot else { return }
+        let reference = lastReloadSyncDate ?? existing?.phoneSyncDate ?? .distantPast
+        let reloads = existing?.schemaVersion != snapshot.schemaVersion
+            || existing.map(Self.readings) != Self.readings(snapshot)
+            || phoneSyncDate.timeIntervalSince(reference) >= Self.minimumReloadInterval
         do {
             try store.saveSnapshot(snapshot)
-            timelineReloader.reloadGradusWidget()
+            lastReloadSyncDate = reloads ? phoneSyncDate : reference
+            if reloads {
+                timelineReloader.reloadGradusWidget()
+            }
         } catch {
             Self.recordDiagnostic(.saveFailed, handler: diagnosticHandler)
             // The prior atomic snapshot remains authoritative. A later live
             // cache commit or preference change will retry publication.
+        }
+    }
+
+    /// The snapshot's providers without the observation times.
+    private static func readings(_ snapshot: WidgetSnapshot) -> [WidgetProviderSnapshot] {
+        snapshot.providers.map {
+            WidgetProviderSnapshot(
+                providerName: $0.providerName, providerDisplayName: $0.providerDisplayName,
+                status: $0.status, selectedWindow: $0.selectedWindow
+            )
         }
     }
 
