@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import fcntl
 import json
 import logging
@@ -24,12 +25,10 @@ from rich.console import Console
 import gradus.snapshot as snapshot_module
 from gradus.__main__ import (
     AUTH_ACTIONS,
-    STALE_THRESHOLD_SECONDS,
     _acquire_refresh_snapshot_lock,
     _build_fix_actions,
     _canonical_snapshots,
     _claude_probe_is_due,
-    _emit_debug_details,
     _health_sample_reason,
     _is_auth_error,
     _is_transient_probe_error,
@@ -37,8 +36,6 @@ from gradus.__main__ import (
     _legacy_claude_ownership,
     _legacy_claude_snapshot_path,
     _LegacyClaudeOwnership,
-    _load_config,
-    _merge_with_previous,
     _provider_next_probe_at,
     _refresh_snapshot_once,
     _release_refresh_snapshot_lock,
@@ -272,32 +269,6 @@ class TuiNotificationTests(unittest.TestCase):
         self.assertNotIn("display notification", Path(tui.__file__).read_text(encoding="utf-8"))
 
 
-class LoadConfigTests(unittest.TestCase):
-    def test_load_config_prefers_gradus_json(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            gradus_path = Path(tmpdir) / ".gradus.json"
-            legacy_path = Path(tmpdir) / ".ai_monitor.json"
-            gradus_path.write_text('{"interval": 30}', encoding="utf-8")
-            legacy_path.write_text('{"interval": 60}', encoding="utf-8")
-            with patch("os.getcwd", return_value=tmpdir):
-                config = _load_config()
-                self.assertEqual(config, {"interval": 30})
-
-    def test_load_config_falls_back_to_ai_monitor_json(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            legacy_path = Path(tmpdir) / ".ai_monitor.json"
-            legacy_path.write_text('{"interval": 60}', encoding="utf-8")
-            with patch("os.getcwd", return_value=tmpdir):
-                config = _load_config()
-                self.assertEqual(config, {"interval": 60})
-
-    def test_load_config_missing_file_returns_empty_dict(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            with patch("os.getcwd", return_value=tmpdir):
-                config = _load_config()
-                self.assertEqual(config, {})
-
-
 class ProviderInitializationTests(unittest.TestCase):
     def test_wires_credential_free_status_callback(self) -> None:
         callback = MagicMock()
@@ -349,7 +320,7 @@ class MainOnceTests(unittest.TestCase):
         with (
             patch(
                 "gradus.__main__.parse_args",
-                return_value=argparse.Namespace(json=False, once=True, debug=False, interval=120),
+                return_value=argparse.Namespace(json=False, once=True, debug=False),
             ),
             patch("gradus.__main__.initialize_providers") as init,
             patch("gradus.__main__.collect_snapshots") as collect,
@@ -378,7 +349,7 @@ class MainOnceTests(unittest.TestCase):
         with (
             patch(
                 "gradus.__main__.parse_args",
-                return_value=argparse.Namespace(json=False, once=True, debug=False, interval=120),
+                return_value=argparse.Namespace(json=False, once=True, debug=False),
             ),
             patch("gradus.__main__.initialize_providers") as init,
             patch("gradus.__main__.collect_snapshots") as collect,
@@ -424,8 +395,6 @@ class MainJsonTests(unittest.TestCase):
             write_snapshot=False,
             once=False,
             debug=False,
-            providers=None,
-            interval=120,
         )
         set_headless_spy = MagicMock()
         buf = StringIO()
@@ -483,7 +452,7 @@ class MainJsonTests(unittest.TestCase):
         with (
             patch(
                 "gradus.__main__.parse_args",
-                return_value=argparse.Namespace(json=True, once=False, debug=False, interval=120),
+                return_value=argparse.Namespace(json=True, once=False, debug=False),
             ),
             patch("gradus.__main__.initialize_providers") as init,
             patch("gradus.__main__.collect_snapshots") as collect,
@@ -528,7 +497,7 @@ class MainJsonTests(unittest.TestCase):
         with (
             patch(
                 "gradus.__main__.parse_args",
-                return_value=argparse.Namespace(json=True, once=False, debug=False, interval=120),
+                return_value=argparse.Namespace(json=True, once=False, debug=False),
             ),
             patch("gradus.__main__.initialize_providers") as init,
             patch("gradus.__main__.collect_snapshots") as collect,
@@ -611,6 +580,24 @@ class IsAuthErrorTests(unittest.TestCase):
             name="Antigravity", ok=False, source="api", error="AUTH FAILED: run agy to fix"
         )
         self.assertTrue(_is_auth_error(snap))
+
+    def test_opencode_oauth_outage_is_not_a_sign_in_error(self) -> None:
+        outage = ProviderSnapshot(
+            name="OpenCode Go", ok=False, source="api", error="OpenCode OAuth API error: HTTP 503"
+        )
+        self.assertFalse(_is_auth_error(outage))
+        self.assertEqual(_build_fix_actions([outage]), {})
+
+    def test_bare_auth_word_and_real_sign_in_messages_still_match(self) -> None:
+        for name, error in (
+            ("Copilot", "Copilot auth failed: run `gh auth login`"),
+            ("Codex", "Codex auth not found: /nonexistent/auth.json"),
+            ("Claude", "auth required: no cached credentials"),
+            ("Antigravity", "run agy to sign in"),
+        ):
+            with self.subTest(error=error):
+                snap = ProviderSnapshot(name=name, ok=False, source="api", error=error)
+                self.assertTrue(_is_auth_error(snap))
 
     def test_non_auth_error_returns_false(self) -> None:
         snap = ProviderSnapshot(name="Claude", ok=False, source="api", error="connection timeout")
@@ -873,157 +860,6 @@ class IsTransientProbeErrorTests(unittest.TestCase):
             name="Claude", ok=True, source="api", data={"session_percent_left": 50}
         )
         self.assertFalse(_is_transient_probe_error(snap))
-
-
-class MergeWithPreviousTests(unittest.TestCase):
-    """Test snapshot caching and stale threshold logic."""
-
-    def test_network_error_caches_previous_data(self) -> None:
-        previous = [
-            ProviderSnapshot(
-                name="Claude", ok=True, source="api", data={"session_percent_left": 75}
-            ),
-        ]
-        fresh = [
-            ProviderSnapshot(
-                name="Claude", ok=False, source="api", error="Network error: host unreachable"
-            ),
-        ]
-        merged = _merge_with_previous(previous, fresh)
-        self.assertEqual(len(merged), 1)
-        self.assertTrue(merged[0].ok)
-        self.assertEqual(merged[0].data, {"session_percent_left": 75})
-        self.assertIn("cached", merged[0].source)
-        self.assertIsNotNone(merged[0].cached_since)
-
-    def test_auth_grace_is_quiet_but_failed_and_observation_bound(self) -> None:
-        observed = datetime.now(timezone.utc) - timedelta(seconds=30)
-        prior = {
-            "schema_version": 2,
-            "updated_at": observed.isoformat(),
-            "providers": [{"name": "Antigravity", "ok": True, "observed_at": observed.isoformat()}],
-        }
-        failed = ProviderSnapshot(
-            name="Antigravity",
-            ok=False,
-            source="api",
-            error="Antigravity session expired: run `agy` to re-authenticate",
-        )
-        merged = _merge_with_previous(
-            [],
-            [failed],
-            prior_payload=prior,
-            prior_auth_failures=0,
-            now=observed + timedelta(seconds=30),
-        )
-        self.assertFalse(merged[0].ok)
-        self.assertEqual(merged[0].error, ANTIGRAVITY_AUTH_RETRY_MESSAGE)
-        self.assertEqual(merged[0].debug_detail, "auth_failure")
-        expired = _merge_with_previous(
-            [],
-            [failed],
-            prior_payload=prior,
-            prior_auth_failures=0,
-            now=observed + timedelta(seconds=301),
-        )
-        self.assertEqual(expired[0].error, failed.error)
-
-    def test_real_read_timeout_serves_cached_data_end_to_end(self) -> None:
-        """The whole chain, with no hand-authored error string in it.
-
-        Every other test in this class types its own error text, which is how
-        the original defect survived: the classifier was correct on strings a
-        human wrote, and the catch-all's actual output was never fed to it. The
-        four links are: catch-all maps the exception -> classifier accepts the
-        message -> merge serves the prior -> the device shows a reading instead
-        of a failure card. This drives all four with the real functions, so the
-        seam is covered rather than the two ends.
-        """
-        from gradus.providers import fetch_provider_snapshot
-
-        class TimingOutProvider:
-            # `socket.timeout` IS `TimeoutError` on 3.10+; the identity is
-            # asserted in test_providers.FetchProviderSnapshotTests.
-            def fetch(self) -> None:
-                raise TimeoutError("The read operation timed out")
-
-        fresh = [fetch_provider_snapshot("Antigravity", TimingOutProvider(), debug=False)]
-        previous = [
-            ProviderSnapshot(
-                name="Antigravity", ok=True, source="api", data={"session_percent_left": 62}
-            ),
-        ]
-
-        merged = _merge_with_previous(previous, fresh)
-
-        self.assertEqual(len(merged), 1)
-        self.assertTrue(merged[0].ok, "a transient timeout must not surface as a failed provider")
-        self.assertEqual(merged[0].data, {"session_percent_left": 62})
-        self.assertIn("cached", merged[0].source)
-
-    def test_stale_data_replaced_after_threshold(self) -> None:
-        from datetime import datetime, timedelta
-
-        stale_time = datetime.now() - timedelta(seconds=STALE_THRESHOLD_SECONDS + 60)
-        previous = [
-            ProviderSnapshot(
-                name="Claude",
-                ok=True,
-                source="api (cached)",
-                data={"session_percent_left": 75},
-                cached_since=stale_time,
-            ),
-        ]
-        fresh = [
-            ProviderSnapshot(
-                name="Claude", ok=False, source="api", error="Network error: host unreachable"
-            ),
-        ]
-        merged = _merge_with_previous(previous, fresh)
-        self.assertEqual(len(merged), 1)
-        self.assertFalse(merged[0].ok)
-        self.assertTrue(merged[0].error.startswith("stale"))
-
-    def test_cached_source_not_doubled(self) -> None:
-        from datetime import datetime, timedelta
-
-        previous = [
-            ProviderSnapshot(
-                name="Claude",
-                ok=True,
-                source="api (cached)",
-                data={"session_percent_left": 75},
-                cached_since=datetime.now() - timedelta(seconds=30),
-            ),
-        ]
-        fresh = [
-            ProviderSnapshot(name="Claude", ok=False, source="api", error="Network error: blip"),
-        ]
-        merged = _merge_with_previous(previous, fresh)
-        self.assertEqual(merged[0].source, "api (cached)")
-        self.assertNotIn("(cached) (cached)", merged[0].source)
-
-    def test_successful_fetch_clears_cache(self) -> None:
-        from datetime import datetime, timedelta
-
-        previous = [
-            ProviderSnapshot(
-                name="Claude",
-                ok=True,
-                source="api (cached)",
-                data={"session_percent_left": 75},
-                cached_since=datetime.now() - timedelta(seconds=60),
-            ),
-        ]
-        fresh = [
-            ProviderSnapshot(
-                name="Claude", ok=True, source="api", data={"session_percent_left": 80}
-            ),
-        ]
-        merged = _merge_with_previous(previous, fresh)
-        self.assertTrue(merged[0].ok)
-        self.assertEqual(merged[0].data, {"session_percent_left": 80})
-        self.assertNotIn("cached", merged[0].source)
 
 
 @unittest.skip("--write-snapshot was retired; --refresh-snapshot is the sole producer")
@@ -1655,8 +1491,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             refresh_snapshot=True,
             once=False,
             debug=False,
-            providers=None,
-            interval=120,
         )
 
     def test_command_selection_is_mutually_exclusive(self) -> None:
@@ -2095,7 +1929,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                 patch("sys.argv", ["gradus", "--refresh-snapshot"]),
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                 patch("gradus.__main__.set_headless", set_headless_spy),
@@ -2179,7 +2012,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                 patch("sys.argv", ["gradus", "--refresh-snapshot"]),
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                 patch(
@@ -2212,7 +2044,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                     patch("sys.argv", ["gradus", "--refresh-snapshot"]),
                     patch("gradus.__main__.parse_args", return_value=self._namespace()),
                     patch("gradus.__main__._setup_logging"),
-                    patch("gradus.__main__._load_config", return_value={}),
                     patch("gradus.__main__.os.getcwd", return_value=tmp),
                     patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                     patch("gradus.__main__.initialize_providers") as init,
@@ -2245,7 +2076,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                     patch("sys.argv", ["gradus", "--refresh-snapshot"]),
                     patch("gradus.__main__.parse_args", return_value=self._namespace()),
                     patch("gradus.__main__._setup_logging"),
-                    patch("gradus.__main__._load_config", return_value={}),
                     patch("gradus.__main__.os.getcwd", return_value=str(other_cwd)),
                     patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                     patch("gradus.__main__.initialize_providers") as init,
@@ -2319,7 +2149,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
                 patch("sys.argv", ["gradus", "--refresh-snapshot"]),
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=Path(tmp) / ".state"),
                 patch("gradus.__main__.os.open", side_effect=OSError("sensitive details")),
@@ -2384,7 +2213,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             with (
                 patch("gradus.__main__.parse_args", return_value=ns),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                 patch("gradus.__main__.initialize_providers", return_value=(providers, [])),
@@ -2445,7 +2273,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             with (
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=Path(tmp) / ".state"),
                 patch("gradus.__main__.initialize_providers", return_value=(providers, [provider])),
@@ -2549,7 +2376,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             with (
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                 patch(
@@ -2605,7 +2431,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             with (
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                 patch("gradus.__main__.initialize_providers", return_value=(providers, [])),
@@ -2643,7 +2468,6 @@ class TestCredentialAwareRefresh(unittest.TestCase):
             with (
                 patch("gradus.__main__.parse_args", return_value=self._namespace()),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch("gradus.__main__.os.getcwd", return_value=tmp),
                 patch("gradus.__main__._snapshot_state_dir", return_value=state_dir),
                 patch("gradus.__main__.initialize_providers", return_value=(providers, [])),
@@ -2916,12 +2740,6 @@ class TestRefreshHealthVerifier(unittest.TestCase):
                     parse_args()
                 self.assertEqual(ctx.exception.code, 2)
 
-    def test_scoped_refresh_snapshot_is_rejected(self) -> None:
-        with patch("sys.argv", ["gradus", "--refresh-snapshot", "--providers", "Claude"]):
-            with self.assertRaises(SystemExit) as ctx:
-                parse_args()
-        self.assertEqual(ctx.exception.code, 2)
-
     def test_history_cli_accepts_repeatable_timestamps_and_filters(self) -> None:
         with patch(
             "sys.argv",
@@ -3146,7 +2964,7 @@ class LoggingSetupTests(unittest.TestCase):
 
 
 class EmitDebugDetailsTests(unittest.TestCase):
-    """--debug must surface probe detail without polluting the JSON contract."""
+    """Probe debug detail stays out of the JSON contract and the stderr stream."""
 
     def _snapshots(self) -> list[ProviderSnapshot]:
         return [
@@ -3159,29 +2977,6 @@ class EmitDebugDetailsTests(unittest.TestCase):
                 debug_detail="The read operation timed out",
             ),
         ]
-
-    def test_debug_detail_goes_to_stderr_not_stdout(self) -> None:
-        """stdout is the router's parseable surface; detail belongs on stderr.
-
-        Anything written to stdout here would land inside or beside the JSON
-        document that review-plugin consumes.
-        """
-        err = StringIO()
-        out = StringIO()
-        with patch("sys.stderr", err), patch("sys.stdout", out):
-            _emit_debug_details(self._snapshots(), True)
-
-        self.assertIn("Antigravity", err.getvalue())
-        self.assertIn("The read operation timed out", err.getvalue())
-        self.assertEqual(out.getvalue(), "")
-        # Healthy providers have nothing to report.
-        self.assertNotIn("Codex", err.getvalue())
-
-    def test_no_output_without_the_debug_flag(self) -> None:
-        err = StringIO()
-        with patch("sys.stderr", err):
-            _emit_debug_details(self._snapshots(), False)
-        self.assertEqual(err.getvalue(), "")
 
     def test_debug_detail_never_reaches_the_json_payload(self) -> None:
         """INV-1 guard, asserted from the caller's side.
@@ -3221,8 +3016,6 @@ class EmitDebugDetailsTests(unittest.TestCase):
             "debug": True,
             "json": False,
             "once": False,
-            "providers": None,
-            "interval": 120,
         }
         ns = argparse.Namespace(**{**defaults, **flags})
         out, err = StringIO(), StringIO()
@@ -3455,7 +3248,6 @@ class InstalledBankedProducerTests(unittest.TestCase):
                 patch("gradus.__main__.SNAPSHOT_PATH", paths.snapshot_path),
                 patch("gradus.__main__.SNAPSHOT_V2_PATH", paths.snapshot_v2_path),
                 patch("gradus.__main__._setup_logging"),
-                patch("gradus.__main__._load_config", return_value={}),
                 patch(
                     "gradus.__main__._legacy_claude_ownership",
                     return_value=_LegacyClaudeOwnership.INACTIVE,
@@ -3499,6 +3291,158 @@ class InstalledBankedProducerTests(unittest.TestCase):
             for path in paths.history_dir.rglob("*.jsonl"):
                 self.assertNotIn("synthetic-user", path.read_text())
                 self.assertNotIn("private-response-sentinel", path.read_text())
+
+
+class HistoryFailureRefreshTests(unittest.TestCase):
+    """A history failure after both snapshots committed is not a failed refresh."""
+
+    class _Codex:
+        def __init__(self) -> None:
+            self.count = 1
+
+        def fetch(self) -> CodexStatus:
+            return CodexStatus(
+                credits=12.5,
+                five_hour_percent_left=None,
+                weekly_percent_left=50,
+                five_hour_reset=None,
+                weekly_reset="Resets Jan 01 at 12:00 AM",
+                raw_text="",
+                banked_candidate=BankedCandidate(
+                    count=self.count,
+                    user_id="synthetic-user",
+                    account_id=None,
+                    observed_at=datetime.now(timezone.utc),
+                ),
+            )
+
+        def close(self) -> None:
+            pass
+
+    def _cycle(self, paths, provider, *, history_ok: bool, write_result=None) -> tuple[int, str]:
+        """Run one real producer cycle; return its exit code and stderr."""
+        from gradus.history import append_history_record as real_append
+
+        def append(*args: object, **kwargs: object) -> bool:
+            return real_append(*args, **kwargs) if history_ok else False
+
+        stderr = StringIO()
+        patches = [
+            patch("gradus.__main__.RUNTIME_PATHS", paths),
+            patch("gradus.__main__.SNAPSHOT_PATH", paths.snapshot_path),
+            patch("gradus.__main__.SNAPSHOT_V2_PATH", paths.snapshot_v2_path),
+            patch(
+                "gradus.__main__._legacy_claude_ownership",
+                return_value=_LegacyClaudeOwnership.INACTIVE,
+            ),
+            patch(
+                "gradus.__main__.initialize_providers",
+                return_value=([("Codex", provider)], [provider]),
+            ),
+            patch("gradus.__main__.append_history_record", side_effect=append),
+            patch(
+                "gradus.banked_keychain.get_generation",
+                return_value="8a596d59-294c-4efc-81a3-0caab767abbb",
+            ),
+            patch("gradus.__main__.sys.stderr", stderr),
+        ]
+        if write_result is not None:
+            patches.append(patch("gradus.__main__.write_snapshot", return_value=write_result))
+        with contextlib.ExitStack() as stack:
+            for item in patches:
+                stack.enter_context(item)
+            return _refresh_snapshot_once(str(paths.public_state_root), None, False), (
+                stderr.getvalue()
+            )
+
+    def _paths(self, directory: str):
+        paths = installed_runtime_paths(
+            application_support_root=Path(directory) / "support",
+            logs_root=Path(directory) / "logs",
+        )
+        paths.public_state_root.mkdir(parents=True, exist_ok=True)
+        return paths
+
+    def test_history_failure_exits_zero_and_banked_file_catches_up_next_cycle(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._paths(directory)
+            provider = self._Codex()
+
+            self.assertEqual(self._cycle(paths, provider, history_ok=True)[0], 0)
+            banked = paths.banked_observation_path.read_text()
+            first_v2 = json.loads(paths.snapshot_v2_path.read_text())
+
+            provider.count = 2
+            rc, status = self._cycle(paths, provider, history_ok=False)
+
+            self.assertEqual(rc, 0)
+            self.assertIn("refresh: history persistence failed", status)
+            self.assertIn("refresh: completed", status)
+            second_v2 = json.loads(paths.snapshot_v2_path.read_text())
+            self.assertGreater(second_v2["updated_at"], first_v2["updated_at"])
+            self.assertTrue(paths.snapshot_path.exists())
+            self.assertEqual(paths.banked_observation_path.read_text(), banked)
+
+            self.assertEqual(self._cycle(paths, provider, history_ok=True)[0], 0)
+            self.assertEqual(json.loads(paths.banked_observation_path.read_text())["count"], 2)
+
+    def test_snapshot_write_failure_still_exits_nonzero(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            paths = self._paths(directory)
+            rc, status = self._cycle(
+                paths, self._Codex(), history_ok=True, write_result=SnapshotWrite.FAILED
+            )
+
+        self.assertEqual(rc, 1)
+        self.assertIn("refresh: failed", status)
+        self.assertNotIn("refresh: completed", status)
+
+
+class RemovedOptionsTests(unittest.TestCase):
+    """Readers always show every provider on the launchd cadence."""
+
+    def test_providers_and_interval_flags_are_unknown(self) -> None:
+        for argv in (
+            ["gradus", "--providers", "Claude"],
+            ["gradus", "--interval", "30"],
+            ["gradus", "--refresh-snapshot", "--providers", "Claude"],
+        ):
+            with self.subTest(argv=argv), patch("sys.argv", argv), patch("sys.stderr", StringIO()):
+                with self.assertRaises(SystemExit) as ctx:
+                    parse_args()
+                self.assertEqual(ctx.exception.code, 2)
+
+    def test_debug_help_describes_the_log_level_only(self) -> None:
+        with patch("sys.argv", ["gradus", "--help"]), patch("sys.stdout", StringIO()) as out:
+            with self.assertRaises(SystemExit):
+                parse_args()
+        self.assertIn("DEBUG", out.getvalue())
+        self.assertNotIn("sanitized probe", out.getvalue())
+
+    def test_monitor_defaults_runtime_mode_to_installed_and_honours_explicit(self) -> None:
+        repo = Path(__file__).resolve().parent.parent
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / ".venv" / "bin").mkdir(parents=True)
+            wrapper = root / "monitor"
+            wrapper.write_text((repo / "monitor").read_text(encoding="utf-8"), encoding="utf-8")
+            stub = root / ".venv" / "bin" / "python3"
+            stub.write_text('#!/bin/sh\necho "$GRADUS_RUNTIME_MODE"\n', encoding="utf-8")
+            wrapper.chmod(0o755)
+            stub.chmod(0o755)
+            base = {k: v for k, v in os.environ.items() if k != "GRADUS_RUNTIME_MODE"}
+
+            def run(extra: dict[str, str]) -> str:
+                return subprocess.run(
+                    [str(wrapper)],
+                    env={**base, **extra},
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout.strip()
+
+            self.assertEqual(run({}), "installed")
+            self.assertEqual(run({"GRADUS_RUNTIME_MODE": "source"}), "source")
 
 
 if __name__ == "__main__":

@@ -55,7 +55,6 @@ Probes provider APIs directly using locally authenticated credentials — no PTY
 - Supports live keyboard shortcuts (`s` cycle provider sorting, `r` refresh now, `t` toggle the read-only History tab, `q` quit, and numbered sign-in fixes), shown in the footer
 - Numbered sign-in shortcuts open a normal iTerm shell so shell configuration is loaded and login errors remain visible.
 - The history tab reads only the credential-free v2 journal and plots one provider/window at a time with actual remaining capacity, the canonical pace guide, and bounded `[1-9]` provider, `[/]` window, and `[j/k]` point controls. It reports missing, empty, and corrupt history explicitly; `--once` remains the bars-only reader.
-- Supports `.gradus.json` (legacy `.ai_monitor.json` also read as a fallback) for provider selection and interval configuration
 - Marks warning providers with a red `!` after the name. macOS warning notifications come from the GradusMac menu-bar app, not the TUI: one per warning episode, persisted across relaunch and reboot, with a "Usage warnings" Settings toggle
 - Renders every provider in its own bordered card with columns shared across providers
 - Places exhausted providers last in the same columns (`0.0%`, empty bar, reset, `empty`) at every width
@@ -109,15 +108,13 @@ the interpreter's own store is empty and every probe fails with
 `CERTIFICATE_VERIFY_FAILED` (2026-09-06). The report's `interpreter_ca_certificates`
 shows that unaided count; `ca_certificates` is what probes actually use.
 
-`--debug` reports sanitized provider status and exception types. Provider response bodies are never dumped, including on probe failure. Reader commands (`--json`, `--once`, and the TUI) do not probe providers.
+`--debug` only lowers the log level to DEBUG in `.logs/gradus.log`. Provider response bodies are never dumped, including on probe failure. Reader commands (`--json`, `--once`, and the TUI) do not probe providers.
 
-The raw payload is **not** written into the router-facing `.state/snapshot-v2.json`: the snapshot's `error` field carries only a bounded provider message. Sanitized `debug_detail` goes to **stderr** under `--debug`, never into the JSON document. `gradus --json --debug > out.json` leaves `out.json` parseable while safe detail lands on your terminal.
+The raw payload is **not** written into the router-facing `.state/snapshot-v2.json`: the snapshot's `error` field carries only a bounded provider message. `debug_detail` never enters the JSON document.
 
 The explicit `--refresh-snapshot` producer can observe Codex's bounded banked manual-reset count from its existing usage GET. After the v2 snapshot is read back and its history entry is appended, it writes a separate 0600 `banked-observation-v1.json` beside v2. This sidecar contains only schema version, count, random generation UUID, snapshot timestamp, and Codex observation timestamp. Missing, invalid, failed, or cadence-carried observations emit no new sidecar; a consumer must treat the current banked state as Unavailable while any prior valid count remains only a last observation. The private identity cache holds a keyed digest and generation; its HMAC key is generated in the macOS file Keychain under distinct source and installed service items. A two-second isolated helper disables system interaction for background reads. Denied/locked access uses a typed retry backoff and does not fail ordinary usage. `--authorize-banked-access` is an explicit attended repair action that may show a macOS access prompt. A personal credential without an account ID uses the usage user ID alone, so two such accounts reporting the same user ID cannot be distinguished. Signed-runtime Keychain access still needs physical acceptance.
 
 Mac and iPhone/iPad Settings offer separate, initially off switches for new banked resets and usage refills. Each installation silently establishes its own first-observation baseline, then schedules local notifications only after an opted-in kind crosses a fresh observed edge and system permission allows it. Codex banked counts come from the Mac sidecar; Codex and Claude reported usage windows can signal refills. Claude banked-credit arrival remains Unavailable. An absent current Codex count stays Unavailable even when a labeled last observed count exists. Mobile delivery depends on Mac refresh and CloudKit sync and may wait until Gradus opens. The v14 local checkpoint has fixture, simulator, snapshot, and walkthrough evidence: [iPhone/iPad reset-alert states](docs/walkthroughs/2026-09-24-gradus-ios-reset-alerts.md) and [Mac Settings states](docs/walkthroughs/2026-09-23-gradus-mac-reset-alerts.md). The canonical local gate passed; see the [v14 verification record](verifications/2026-09-25-gradus-v14-phase4-verification.md). Signed Keychain access, live APNs/CloudKit delivery, installed runtime, physical-device acceptance, and release acceptance remain separate gates.
-
-The stderr channel is wired on the non-interactive reader paths (`--json` and `--once`) and the producer path (`--refresh-snapshot`). The live TUI reports through `.logs/gradus.log` while Rich owns the alt screen.
 
 Error strings published to the devices are classified by exception **type**, not message content (`providers/_base._safe_probe_error`): a `TimeoutError` becomes `"provider probe timed out"` and a `ConnectionError` becomes `"provider probe network error"`, both of which the transient classifier recognizes so the last-known-good reading is served instead of a failure card. Exception text itself is never published, because a provider exception can embed subprocess output or a signed URL.
 
@@ -129,21 +126,14 @@ Runtime logs go to `.logs/gradus.log` (gitignored, rotating at 1 MB with two bac
 
 `GRADUS_MAC_LOG_DIR` redirects it — a **directory**, deliberately not the Python side's `GRADUS_LOG_PATH`, which names a **file**; honoring one variable for both shapes would send the Mac app's rotation set into a path its owner meant as a single file. The Mac suite redirects itself without needing the variable: the test bundle is hosted inside a real GradusMac process, so `GradusLogFile.shared` in a test *is* the shipping app's sink, the same trap `PublisherViewModel` injects `UserDefaults` to avoid. The first run after the file sink landed appended ten fabricated `save failed for B: CKError 26` lines to the real log — the file `RELEASE_CHECKLIST.md` step 3 tells a reviewer to read as proof a release published cleanly. Detection is at runtime rather than in the scheme because XcodeGen regenerates the schemes.
 
-Optional config file (`.gradus.json` in your current working directory; legacy `.ai_monitor.json` also read as a fallback):
-
-```json
-{
-  "providers": ["Claude", "Codex", "Copilot", "Antigravity", "OpenCode Go", "Vibe", "Vibe Code"],
-  "interval": 120
-}
-```
+There is no config file, `--providers` or `--interval`: every reader shows all providers and follows the launchd cadence, polling the snapshot file once a second.
 
 ## How It Works
 
 1. On startup, initialize one HTTP provider per enabled service.
 2. Probe each provider's API endpoint using local credentials (OAuth tokens, cookie jars, etc.).
 3. Parse the structured JSON response to extract usage percentages and reset timestamps.
-4. Re-render the dashboard on the chosen refresh interval and evaluate normalized pace/depletion warnings.
+4. Re-render the dashboard whenever the snapshot file changes and evaluate normalized pace/depletion warnings.
 
 ## Output
 

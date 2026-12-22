@@ -21,7 +21,6 @@ import tty
 from collections.abc import Callable, Mapping
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, as_completed, wait
 from contextlib import contextmanager
-from dataclasses import replace
 from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
@@ -54,7 +53,6 @@ from .providers import (
 )
 from .providers._base import _PROVIDER_REGISTRY
 from .snapshot import (
-    ANTIGRAVITY_AUTH_RETRY_MESSAGE,
     CANONICAL_PROVIDERS,
     LEGACY_CLAUDE_UNAVAILABLE_ERROR,
     SNAPSHOT_PATH,
@@ -65,7 +63,6 @@ from .snapshot import (
     _parse_aware_iso_timestamp,
     build_snapshot_payload,
     build_snapshot_v2_payload,
-    is_antigravity_auth_failure,
     is_antigravity_auth_retry,
     legacy_claude_unavailable_entry,
     percent_is_valid,
@@ -101,8 +98,11 @@ AUTH_ACTIONS: dict[str, tuple[str, str]] = {
     "OpenCode Go": ("browser", "https://opencode.ai"),
 }
 
+# Bare "auth" must be a whole word: as a substring it matches "OAuth", which
+# turned an OpenCode OAuth outage ("OpenCode OAuth API error: HTTP 503") into a
+# sign-in prompt.
+_AUTH_WORD = re.compile(r"\bauth\b")
 _AUTH_KEYWORDS = (
-    "auth",
     "credentials",
     "login",
     "authenticate",
@@ -512,14 +512,13 @@ def _read_tui_history() -> tuple[HistorySeries, str]:
 
 def _canonical_or_refresh(
     cwd: str,
-    enabled_providers: set[str] | None,
     debug: bool,
 ) -> tuple[list[ProviderSnapshot], datetime] | None:
     """Read the SOT, making one producer refresh when an interactive surface has none."""
     current = _read_canonical_snapshots(for_display=True)
     if current is not None:
         return current
-    _refresh_snapshot_once(cwd, enabled_providers, debug)
+    _refresh_snapshot_once(cwd, None, debug)
     return _read_canonical_snapshots(for_display=True)
 
 
@@ -535,7 +534,7 @@ def _is_auth_error(snapshot: ProviderSnapshot) -> bool:
     if snapshot.name not in AUTH_ACTIONS:
         return False
     lower = snapshot.error.lower()
-    return any(kw in lower for kw in _AUTH_KEYWORDS)
+    return _AUTH_WORD.search(lower) is not None or any(kw in lower for kw in _AUTH_KEYWORDS)
 
 
 def _build_fix_actions(
@@ -598,7 +597,6 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Monitor Codex, Claude, Antigravity, Copilot, Vibe, and Vibe Code usage in real time."
     )
-    parser.add_argument("--interval", type=int, default=120, help="Refresh interval in seconds.")
     parser.add_argument(
         "--duration",
         type=float,
@@ -622,13 +620,7 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
-        "--debug", action="store_true", help="Show sanitized probe type and status details."
-    )
-    parser.add_argument(
-        "--providers",
-        type=str,
-        default=None,
-        help="Comma-separated list of providers to enable (e.g. Claude,Codex,Antigravity).",
+        "--debug", action="store_true", help="Log at DEBUG level in the gradus log file."
     )
     parser.add_argument(
         "--publisher-watchdog",
@@ -725,8 +717,6 @@ def parse_args() -> argparse.Namespace:
             parser.error("argument --tls-trust-report: not allowed with " + ", ".join(conflicts))
     if args.refresh_snapshot and (args.once or args.json):
         parser.error("argument --refresh-snapshot: not allowed with --once or --json")
-    if args.refresh_snapshot and args.providers:
-        parser.error("argument --providers: not allowed with --refresh-snapshot")
     if args.verify_refresh_health:
         conflicts = [
             flag
@@ -767,20 +757,6 @@ def parse_args() -> argparse.Namespace:
         ):
             parser.error("argument --history-max-gap: must be a finite non-negative number")
     return args
-
-
-def _load_config() -> dict[str, object]:
-    """Load .gradus.json or .ai_monitor.json from CWD if it exists."""
-    config_path = Path(os.getcwd()) / ".gradus.json"
-    if not config_path.exists():
-        config_path = Path(os.getcwd()) / ".ai_monitor.json"
-    if not config_path.exists():
-        return {}
-    try:
-        payload = json.loads(config_path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
 
 
 def initialize_providers(
@@ -1311,7 +1287,12 @@ def _refresh_snapshot_once(
             projected_claude_entry=projected_claude_entry,
             on_committed=write_banked_after_commit,
         )
-        success = v1_ok and v2_ok and history_ok
+        # Both snapshot versions committed: the refresh worked. A history
+        # failure is reported but must not turn a good refresh into a failure.
+        success = v1_ok and v2_ok
+        if success and not history_ok:
+            log.warning("snapshots committed but history persistence failed")
+            _refresh_progress("history persistence failed; snapshots committed")
         _refresh_progress("completed" if success else "failed")
         return 0 if success else 1
     except Exception:  # noqa: BLE001 - the CLI emits only a safe terminal status
@@ -1479,79 +1460,6 @@ def _verify_refresh_health_once(duration: float, interval: float) -> int:
     return 0 if _verify_refresh_health(duration=duration, interval=interval) else 1
 
 
-def _merge_with_previous(
-    previous: list[ProviderSnapshot],
-    fresh: list[ProviderSnapshot],
-    *,
-    prior_payload: Mapping[str, object] | None = None,
-    prior_auth_failures: int = 0,
-    now: datetime | None = None,
-) -> list[ProviderSnapshot]:
-    """Merge transient cache state and bounded Antigravity auth grace."""
-    previous_by_name = {snap.name: snap for snap in previous}
-    publish_time = now or datetime.now().astimezone()
-    if publish_time.tzinfo is None or publish_time.utcoffset() is None:
-        publish_time = publish_time.astimezone()
-
-    def auth_prior_is_fresh(name: str) -> bool:
-        if not isinstance(prior_payload, Mapping):
-            return False
-        entries = prior_payload.get("providers")
-        if not isinstance(entries, list):
-            return False
-        prior = next(
-            (
-                entry
-                for entry in entries
-                if isinstance(entry, Mapping) and entry.get("name") == name
-            ),
-            None,
-        )
-        if not isinstance(prior, Mapping) or prior.get("ok") is not True:
-            return False
-        observed_at = _parse_aware_iso_timestamp(prior.get("observed_at"))
-        if observed_at is None:
-            return False
-        try:
-            age = (publish_time - observed_at).total_seconds()
-        except (TypeError, ValueError, OverflowError):
-            return False
-        return 0 <= age < STALE_THRESHOLD_SECONDS
-
-    merged: list[ProviderSnapshot] = []
-    for snapshot in fresh:
-        prior = previous_by_name.get(snapshot.name)
-        if (
-            is_antigravity_auth_failure(snapshot)
-            and prior_auth_failures == 0
-            and auth_prior_is_fresh("Antigravity")
-        ):
-            merged.append(
-                replace(
-                    snapshot,
-                    error=ANTIGRAVITY_AUTH_RETRY_MESSAGE,
-                    debug_detail="auth_failure",
-                )
-            )
-            continue
-        if prior and prior.ok and _is_transient_probe_error(snapshot):
-            cached_since = prior.cached_since or datetime.now()
-            stale_seconds = (datetime.now() - cached_since).total_seconds()
-            if stale_seconds >= STALE_THRESHOLD_SECONDS:
-                age_min = int(stale_seconds // 60)
-                merged.append(replace(snapshot, error=f"stale — offline for {age_min}m"))
-                continue
-            source = prior.source if "(cached)" in prior.source else f"{prior.source} (cached)"
-            merged.append(replace(prior, source=source, cached_since=cached_since))
-            continue
-        if snapshot.ok and snapshot.cached_since is not None:
-            merged.append(replace(snapshot, cached_since=None))
-            continue
-        merged.append(snapshot)
-    merged.sort(key=lambda item: item.name)
-    return merged
-
-
 @contextmanager
 def _cbreak_mode():
     """Put stdin in cbreak mode for single-keypress reading. No-op if not a TTY."""
@@ -1653,37 +1561,6 @@ def _resolve_log_path() -> Path:
     return Path(override) if override else _LOG_PATH
 
 
-def _emit_debug_details(snapshots: list[ProviderSnapshot], debug: bool) -> None:
-    """Write probe failure detail to stderr and the DEBUG log under ``--debug``.
-
-    ``--debug``'s help text promises "Show full exception strings from probes",
-    and until now nothing read ``ProviderSnapshot.debug_detail`` at all --
-    recovering the Antigravity read-timeout required calling the internal
-    wrapper by hand from a Python one-liner.
-
-    Deliberately **stderr, not the JSON payload**. ``--json`` on stdout is a
-    machine contract consumed by the review-plugin router, and INV-1 keeps
-    credential material and raw HTTP bodies off it;
-    ``test_render_json_data_is_safe_allowlist`` enforces that ``debug_detail``
-    never appears there. ``debug_detail`` on the ``ProbeFailure`` branch
-    carries the last 1600 chars of the raw error body, which is precisely what
-    that invariant exists to exclude. Writing to stderr keeps stdout parseable
-    and gives the human the detail on the same terminal.
-
-    Args:
-        snapshots: The cycle's snapshots; only failed ones carry detail.
-        debug: The ``--debug`` flag. No output at all when False.
-    """
-    if not debug:
-        return
-    for snap in snapshots:
-        if snap.ok or not snap.debug_detail:
-            continue
-        log.debug("provider %s debug detail: %s", snap.name, snap.debug_detail)
-        sys.stderr.write(f"[debug] {snap.name}: {snap.debug_detail}\n")
-    sys.stderr.flush()
-
-
 def _setup_logging(debug: bool) -> None:
     """Configure file logging with rotation. Always logs WARNING+; --debug adds DEBUG.
 
@@ -1760,24 +1637,9 @@ def main() -> int:
     if getattr(args, "verify_refresh_health", False):
         return _verify_refresh_health_once(args.duration, args.health_interval)
     _setup_logging(args.debug)
-    config = _load_config()
-    enabled_providers: set[str] | None = None
-    provider_override = getattr(args, "providers", None)
-    if provider_override:
-        enabled_providers = {name.strip() for name in provider_override.split(",") if name.strip()}
-    elif isinstance(config.get("providers"), list):
-        configured = {
-            str(name).strip() for name in config.get("providers", []) if str(name).strip()
-        }
-        enabled_providers = configured or None
-    if config.get("interval") and not any(arg.startswith("--interval") for arg in sys.argv[1:]):
-        try:
-            args.interval = int(config["interval"])
-        except (TypeError, ValueError):
-            pass
     cwd = os.getcwd()
     if getattr(args, "refresh_snapshot", False):
-        return _refresh_snapshot_once(cwd, enabled_providers, args.debug)
+        return _refresh_snapshot_once(cwd, None, args.debug)
 
     # Every user-facing surface reads the same launchd-owned v2 snapshot.
     # Provider initialization is intentionally absent here: only the explicit
@@ -1797,7 +1659,7 @@ def main() -> int:
         sys.stdout.flush()
         return 0
     if getattr(args, "once", False):
-        canonical = _canonical_or_refresh(cwd, enabled_providers, args.debug)
+        canonical = _canonical_or_refresh(cwd, args.debug)
         if canonical is None:
             snapshots, updated_at = [], datetime.now().astimezone()
         else:
@@ -1916,9 +1778,7 @@ def main() -> int:
 
                 started = time.monotonic()
                 load_executor = ThreadPoolExecutor(max_workers=1)
-                load_future = load_executor.submit(
-                    _canonical_or_refresh, cwd, enabled_providers, args.debug
-                )
+                load_future = load_executor.submit(_canonical_or_refresh, cwd, args.debug)
                 try:
                     while not load_future.done():
                         live.update(
@@ -1939,22 +1799,23 @@ def main() -> int:
                     current, updated_at = canonical
                 snapshot_signature = _snapshot_signature()
 
-                # Main refresh loop
+                # Main loop: poll once a second. Launchd owns the cadence, so
+                # the TUI only watches the canonical file and submits the
+                # producer for an explicit ``r``.
                 quit_requested = False
+                fix_actions = _build_fix_actions(current)
                 while not quit_requested:
-                    # Countdown phase with deadline-based drift correction
-                    deadline = time.monotonic() + args.interval
-                    remaining = args.interval
                     refresh_now = False
-                    fix_actions = _build_fix_actions(current)
-                    while remaining > 0 and not quit_requested:
+                    while not quit_requested and not refresh_now:
                         finish_history_load()
-                        watched = _read_canonical_snapshots(for_display=True)
                         new_signature = _snapshot_signature()
-                        if watched is not None and new_signature != snapshot_signature:
-                            current, updated_at = watched
-                            snapshot_signature = new_signature
-                            refresh_failed = False
+                        if new_signature != snapshot_signature:
+                            watched = _read_canonical_snapshots(for_display=True)
+                            if watched is not None:
+                                current, updated_at = watched
+                                snapshot_signature = new_signature
+                                refresh_failed = False
+                                fix_actions = _build_fix_actions(current)
                         if (
                             history_active
                             and history_future is None
@@ -1975,10 +1836,8 @@ def main() -> int:
                             )
                         live.update(view)
                         live.refresh()
-                        sleep_until = deadline - remaining + 1
-                        wait_time = max(0.0, sleep_until - time.monotonic())
                         loading_history = history_active and history_future is not None
-                        poll_wait = 0.12 if loading_history else wait_time
+                        poll_wait = 0.12 if loading_history else 1.0
                         if sys.stdin.isatty():
                             readable, _, _ = select.select([sys.stdin], [], [], poll_wait)
                             if readable:
@@ -2023,16 +1882,9 @@ def main() -> int:
                             time.sleep(poll_wait)
                             if loading_history:
                                 continue
-                        remaining -= 1
 
                     if quit_requested:
                         break
-                    # Launchd owns the normal cadence.  The TUI only submits
-                    # the producer for an explicit ``r``; when the countdown
-                    # expires, restart the watch/countdown and wait for the
-                    # canonical file to advance.
-                    if not refresh_now:
-                        continue
 
                     # Refresh phase: ask the existing single-flight producer;
                     # this thread never initializes providers or probes APIs.
@@ -2040,7 +1892,7 @@ def main() -> int:
                     try:
                         refresh_started = time.monotonic()
                         refresh_future = refresh_executor.submit(
-                            _refresh_snapshot_once, cwd, enabled_providers, args.debug
+                            _refresh_snapshot_once, cwd, None, args.debug
                         )
                         while not refresh_future.done():
                             finish_history_load()
@@ -2050,8 +1902,8 @@ def main() -> int:
                             else:
                                 view = build_dashboard(
                                     current,
-                                    datetime.now(),
-                                    0,
+                                    updated_at,
+                                    _snapshot_age_seconds(updated_at),
                                     updating=True,
                                     update_elapsed=refresh_elapsed,
                                     fix_actions=fix_actions,
@@ -2098,6 +1950,7 @@ def main() -> int:
                             if watched is not None:
                                 current, updated_at = watched
                                 snapshot_signature = _snapshot_signature()
+                                fix_actions = _build_fix_actions(current)
                     finally:
                         refresh_executor.shutdown(wait=False, cancel_futures=True)
 

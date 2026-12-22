@@ -119,10 +119,6 @@ ln -s provider-fixture "$fixture_bin/agy"
 ln -s provider-fixture "$fixture_bin/gh"
 ln -s provider-fixture "$fixture_bin/security"
 
-cat >"$fixture_work/.gradus.json" <<'JSON'
-{"providers":["Antigravity","Claude","Copilot"]}
-JSON
-
 if PATH="$fixture_bin" command -v python >/dev/null 2>&1 ||
    PATH="$fixture_bin" command -v python3 >/dev/null 2>&1; then
   fail "host Python leaked onto the relocation fixture PATH"

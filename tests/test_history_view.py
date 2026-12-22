@@ -431,7 +431,6 @@ def _live_loop(tmp_path, stdin, fake_select):
         patch("gradus.__main__.parse_args", return_value=args),
         patch("gradus.__main__._TUI_SETTINGS_PATH", tmp_path / "tui-settings.json"),
         patch("gradus.__main__._setup_logging"),
-        patch("gradus.__main__._load_config", return_value={}),
         patch("gradus.__main__.os.getcwd", return_value="."),
         patch("gradus.__main__.sys.stdin", stdin),
         patch("gradus.__main__.select.select", side_effect=fake_select),

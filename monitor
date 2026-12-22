@@ -1,5 +1,6 @@
 #!/bin/sh
 """:" # Shell/Python polyglot — finds the project venv automatically
+export GRADUS_RUNTIME_MODE="${GRADUS_RUNTIME_MODE:-installed}"
 exec "$(dirname "$0")/.venv/bin/python3" -m gradus "$@"
 """
 """Convenience wrapper for launching the monitor (delegating to gradus)."""

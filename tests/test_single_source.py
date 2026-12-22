@@ -1,12 +1,15 @@
 """Focused single-source producer and carried-window regressions."""
 
+import threading
 from contextlib import nullcontext
 from datetime import datetime, timedelta, timezone
+from itertools import chain, repeat
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import gradus.__main__ as main_module
 from gradus.__main__ import (
+    AUTH_ACTIONS,
     CLAUDE_MIN_PROBE_INTERVAL_SECONDS,
     CLAUDE_RATE_LIMIT_BACKOFF_SECONDS,
     _canonical_snapshots,
@@ -215,8 +218,6 @@ def _live_namespace() -> SimpleNamespace:
         json=False,
         once=False,
         debug=False,
-        providers=None,
-        interval=1,
     )
 
 
@@ -237,16 +238,16 @@ class _FakeLive:
 def test_live_automatic_interval_does_not_refresh_producer() -> None:
     stdin = SimpleNamespace(isatty=lambda: False)
     canonical = ([], datetime.now(timezone.utc))
+    read = MagicMock(return_value=canonical)
     with (
         patch("gradus.__main__.parse_args", return_value=_live_namespace()),
         patch("gradus.__main__._setup_logging"),
-        patch("gradus.__main__._load_config", return_value={}),
         patch("gradus.__main__.os.getcwd", return_value="."),
         patch("gradus.__main__.sys.stdin", stdin),
         patch("gradus.__main__._cbreak_mode", return_value=nullcontext()),
         patch("gradus.__main__.Live", return_value=_FakeLive()),
         patch("gradus.__main__._canonical_or_refresh", return_value=canonical),
-        patch("gradus.__main__._read_canonical_snapshots", return_value=canonical),
+        patch("gradus.__main__._read_canonical_snapshots", read),
         patch("gradus.__main__._snapshot_signature", return_value=(1, 1)),
         patch("gradus.__main__.build_dashboard"),
         patch("gradus.__main__.time.sleep", side_effect=KeyboardInterrupt),
@@ -254,6 +255,80 @@ def test_live_automatic_interval_does_not_refresh_producer() -> None:
     ):
         assert main() == 0
     refresh.assert_not_called()
+    # The signature is unchanged, so the file is never re-read.
+    read.assert_not_called()
+
+
+def test_live_adopting_a_new_snapshot_rebuilds_fix_actions() -> None:
+    stdin = SimpleNamespace(isatty=lambda: False)
+    now = datetime.now(timezone.utc)
+    signed_out = ProviderSnapshot(
+        name="Codex", ok=False, source="snapshot", error="Codex session expired: sign in"
+    )
+    signatures = chain([(1, 1), (1, 1)], repeat((2, 2)))
+    sleeps = iter((None, KeyboardInterrupt))
+
+    def sleep(_seconds: float) -> None:
+        action = next(sleeps)
+        if action is not None:
+            raise action
+
+    with (
+        patch("gradus.__main__.parse_args", return_value=_live_namespace()),
+        patch("gradus.__main__._setup_logging"),
+        patch("gradus.__main__.os.getcwd", return_value="."),
+        patch("gradus.__main__.sys.stdin", stdin),
+        patch("gradus.__main__._cbreak_mode", return_value=nullcontext()),
+        patch("gradus.__main__.Live", return_value=_FakeLive()),
+        patch("gradus.__main__._canonical_or_refresh", return_value=([], now)),
+        patch("gradus.__main__._read_canonical_snapshots", return_value=([signed_out], now)),
+        patch("gradus.__main__._snapshot_signature", side_effect=lambda: next(signatures)),
+        patch("gradus.__main__.build_dashboard") as dashboard,
+        patch("gradus.__main__.time.sleep", side_effect=sleep),
+    ):
+        assert main() == 0
+    first, second = (call.kwargs["fix_actions"] for call in dashboard.call_args_list)
+    assert first == {}
+    assert second == {"1": ("Codex", "cli", AUTH_ACTIONS["Codex"][1])}
+
+
+def test_live_manual_refresh_frame_uses_the_aware_clock_with_real_dashboard() -> None:
+    """The updating frame once passed a naive ``datetime.now()`` and crashed on cached data."""
+    keys = iter(("r", "q"))
+    stdin = SimpleNamespace(isatty=lambda: True, read=lambda _count: next(keys))
+    now = datetime.now(timezone.utc)
+    cached = ProviderSnapshot(
+        name="Codex",
+        ok=True,
+        source="snapshot (cached)",
+        data={"five_hour_percent_left": 75},
+        cached_since=now - timedelta(minutes=5),
+        error="provider probe timed out",
+    )
+    canonical = ([cached], now - timedelta(minutes=5))
+    release = threading.Event()
+
+    def blocked_refresh(*_args: object) -> int:
+        release.wait(5)
+        return 0
+
+    try:
+        with (
+            patch("gradus.__main__.parse_args", return_value=_live_namespace()),
+            patch("gradus.__main__._setup_logging"),
+            patch("gradus.__main__.os.getcwd", return_value="."),
+            patch("gradus.__main__.sys.stdin", stdin),
+            patch("gradus.__main__.select.select", return_value=([stdin], [], [])),
+            patch("gradus.__main__._cbreak_mode", return_value=nullcontext()),
+            patch("gradus.__main__.Live", return_value=_FakeLive()),
+            patch("gradus.__main__._canonical_or_refresh", return_value=canonical),
+            patch("gradus.__main__._read_canonical_snapshots", return_value=canonical),
+            patch("gradus.__main__._snapshot_signature", return_value=(1, 1)),
+            patch("gradus.__main__._refresh_snapshot_once", side_effect=blocked_refresh),
+        ):
+            assert main() is None
+    finally:
+        release.set()
 
 
 def test_live_explicit_r_submits_single_flight_producer() -> None:
@@ -263,7 +338,6 @@ def test_live_explicit_r_submits_single_flight_producer() -> None:
     with (
         patch("gradus.__main__.parse_args", return_value=_live_namespace()),
         patch("gradus.__main__._setup_logging"),
-        patch("gradus.__main__._load_config", return_value={}),
         patch("gradus.__main__.os.getcwd", return_value="."),
         patch("gradus.__main__.sys.stdin", stdin),
         patch("gradus.__main__.select.select", return_value=([stdin], [], [])),
