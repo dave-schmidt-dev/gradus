@@ -1,9 +1,7 @@
 # Changelog
 
 User-facing release notes for Gradus. Each semantic product version gets one
-entry here, including a concise **TestFlight focus** list. This file is the
-tester-facing source for that list. Individual TestFlight candidate builds and
-re-upload reasons stay in `HISTORY.md`.
+entry here. Individual builds and reinstall reasons stay in local `HISTORY.md`.
 
 The `1.4 (8)` through `1.4 (10)` entries are retained as legacy candidate
 history from the overnight release train. New releases use
@@ -21,11 +19,17 @@ Planned as 1.11.0.
 
 ### Fixed
 
-- The iPhone and iPad app now clears its cached sync state after three consecutive interrupted syncs so a crash loop can recover on the next launch.
 - Usage history recorded before Cursor was removed is readable again. Each of those records was rejected whole, which hid up to seven days of history for every other provider.
+- Pressing `r` on the Now tab no longer crashes the terminal dashboard while a provider shows saved numbers, a failed history write no longer discards good readings, and an OpenCode outage is no longer shown as a sign-in prompt.
+- A missing Codex sign-in now asks you to sign in, and a provider response with no usage is reported as a failure instead of looking healthy.
+- The Mac menu says the data is out of date and dims the gauge after 15 minutes without new data; sync rechecks the iCloud account and shows when it is paused; low-usage alerts ignore failed readings and need two clear readings before alerting again.
+- The widget skips providers without readings, the widget and phone show when the Mac took the reading, and a window past its reset says so instead of showing the old number. Phone alerts use the phone's own threshold.
 
 ### Changed
 
+- The Mac app sends iCloud updates only when usage changes, plus a 10-minute check-in, and recreates a deleted iCloud zone and retries the save once. The iPhone and iPad app calls readings old after 15 minutes instead of 3, and its detail screen shows a reading's real age.
+- Usage history appends one line per refresh instead of rewriting the day file; expired days are deleted whole, keeping 7 to 8 days of history.
+- `./monitor` reads installed data by default, and every reader shows all providers on the bundled agent's two-minute cadence.
 - Integrated the approved Gradus motifs across iPhone, iPad, and Mac: animated loading and waiting rail motifs in the iCloud discovery and first-publish empty states, a manual Refresh button in the mobile navigation bar, and the classic dial gauge in Mac Settings, with a simpler version without tick marks in the menu bar.
 - The terminal dashboard shows one full-width bordered card per provider with aligned columns and much longer bars, replacing the two-column cards, the small cards for exhausted providers and the separate narrow layout. Exhausted providers now stay visible at every width.
 - The terminal History tab is rebuilt. Every usage window appears at once on a shared timeline (7 days, 3 days or 24 hours) with its current level, low point and time spent at 0%, above a large chart of the selected window with its even-pace line and refills. Arrow keys choose the window and move through time, `z` zooms and `n` returns to now.
@@ -37,6 +41,10 @@ Planned as 1.11.0.
 ### Removed
 
 - Cursor is no longer a supported provider. The Cursor probe, its `ac`/`ap` windows, its card and login hint, and its Keychain item (`cursor-access-token`) are gone from the monitor, the Mac menu, and the iPhone/iPad app. The credential bridge still deletes a leftover `cursor_token.json`. Earlier entries below remain as history.
+- The old background job, its standalone credential bridge installer, and its snapshot mirror are gone. The bundled `GradusRefreshAgent` in `Gradus.app` collects usage every two minutes and is the only refresh path.
+- Remote upload and distribution tooling is removed; Gradus is installed locally on the Mac and iPhone/iPad.
+- The retired `--write-snapshot`, `--providers`, and `--interval` options are removed; `--refresh-snapshot` is the only snapshot producer.
+- The README and release/testing docs now describe the bundled agent, four reader surfaces, real paths, history retention, and local installation; obsolete plan files and dead tests were removed.
 
 ### Added
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -15,7 +16,6 @@ ROOT = Path(__file__).parents[1]
 HOOK_CONFIG = ROOT / ".pre-commit-config.yaml"
 WRAPPER = ROOT / "scripts/pre-push-full-gate.sh"
 README = ROOT / "README.md"
-TESTING = ROOT / "TESTING.md"
 
 
 def _hook_block(hook_id: str) -> str:
@@ -757,18 +757,61 @@ def test_real_pre_commit_drives_pre_push_hook(
     assert not receipt.exists()
 
 
-def test_docs_name_candidate_bound_local_app_gate() -> None:
-    """Docs must distinguish headless pre-push and milestone app validation."""
-    docs = " ".join((README.read_text() + "\n" + TESTING.read_text()).lower().split())
+def test_pre_push_and_milestone_gate_modes_are_explicit() -> None:
+    """The wrapper runs headless; the milestone default keeps all three UI legs."""
+    gate = (ROOT / "app" / "test-gate.sh").read_text()
+    wrapper = WRAPPER.read_text()
 
-    assert "candidate-bound local gate" in docs
-    assert "authoritative local app-validation gate" in docs
-    assert "app-specific candidate evidence is collected by the source-bound local" in docs
-    assert "xcode cloud validation is retired" in docs
-    assert "authoritative headless gradus gate" in docs
-    assert "full milestone gate" in docs
-    assert "gradus_static_base" in docs
-    assert "merge-base" in docs
+    assert "caffeinate -disu bash app/test-gate.sh --headless" in wrapper
+    assert 'GATE_MODE="milestone"' in gate
+    assert 'HEADLESS_SKIPPED_LEG_NAMES=("GradusMacUI" "GradusiOS-iPad" "GradusiOSUI")' in gate
+    assert "--headless" in gate
+    assert "expected_counting_leg_count" in gate
+
+
+def test_readme_gradus_options_exist_in_the_cli() -> None:
+    """Every command-line option shown for gradus/monitor exists in the parser."""
+    parser_source = (ROOT / "gradus" / "__main__.py").read_text()
+    known_options = {
+        "--" + name for name in re.findall(r'add_argument\(\s*"--([a-z0-9-]+)"', parser_source)
+    }
+    known_options.add("--help")
+
+    commands: list[str] = []
+    logical = ""
+    in_bash = False
+    for line in README.read_text().splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            if logical:
+                commands.append(logical)
+                logical = ""
+            in_bash = stripped == "```bash"
+            continue
+        if not in_bash:
+            continue
+        continued = line.rstrip().endswith("\\")
+        piece = line.rstrip()[:-1] if continued else line
+        logical = f"{logical} {piece}".strip()
+        if not continued:
+            commands.append(logical)
+            logical = ""
+    if logical:
+        commands.append(logical)
+
+    seen: set[str] = set()
+    for command in commands:
+        if not re.search(
+            r"(?:python3?\s+-m\s+gradus\b|(?:^|\s)\./monitor\b|\bgradus\s+--)",
+            command,
+        ):
+            continue
+        for option in re.findall(r"--[a-z][a-z0-9-]*", command):
+            assert option in known_options, (
+                f"README documents unknown CLI option {option}: {command}"
+            )
+            seen.add(option)
+    assert {"--json", "--refresh-snapshot", "--history-at"} <= seen
 
 
 def test_ios_scheme_includes_widget_tests_for_local_and_optional_hosted_runs() -> None:

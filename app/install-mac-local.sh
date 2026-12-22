@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Archives, exports, signs, verifies, installs and relaunches Gradus in /Applications.
 #
-# This is the local-install path. Local installs need no notarization:
-# Gatekeeper only enforces it on quarantined files, and a bundle built here
-# never carries com.apple.quarantine. What they do need is the same post-signing
-# extended attribute strip, and one more of them than a quarantined path needs.
+# This is the local-install path. A bundle built here never carries
+# com.apple.quarantine, and it needs the post-signing extended attribute strip
+# described below before verification and installation.
 #
 # ## Why this script exists
 #
@@ -64,17 +63,15 @@ PLIST_BUDDY="${PLIST_BUDDY:-/usr/libexec/PlistBuddy}"
 LSREGISTER="${LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 BUILD_DIR="${BUILD_DIR:-build}"
 ARCHIVE_PATH="$BUILD_DIR/GradusMac.xcarchive"
-# The export is staged outside the checkout on purpose. This repository lives
-# under ~/Documents, which macOS syncs through the iCloud Drive file provider,
-# and that provider re-applies com.apple.FinderInfo to every .app directory it
-# manages within about two seconds of it being cleared. codesign refuses to
-# sign or verify an item carrying that attribute, so a bundle signed inside the
-# synced tree loses the race however carefully it is cleaned -- and `ditto`
-# would copy the attribute straight into the zip that goes to Apple. The
-# archive stays in build/ (it is only ever read back by exportArchive); the
-# export, the signing pass, and the audit run in $TMPDIR. GRADUS_EXPORT_ROOT
-# overrides the location, and sign-mac-bundle.sh refuses either way if the
-# destination turns out to be managed too.
+# The export is staged outside the checkout on purpose. macOS file providers
+# re-apply com.apple.FinderInfo to every .app directory they manage within
+# about two seconds of it being cleared. codesign refuses to sign or verify an
+# item carrying that attribute, so a bundle signed inside a managed tree loses
+# the race however carefully it is cleaned. The archive stays in build/ (it is
+# only ever read back by exportArchive); the export, the signing pass, and the
+# audit run in $TMPDIR. GRADUS_EXPORT_ROOT overrides the location, and
+# sign-mac-bundle.sh refuses either way if the destination turns out to be
+# managed too.
 STAGE_BASE="${TMPDIR:-/tmp}"
 STAGE_BASE="${STAGE_BASE%/}"
 EXPORT_ROOT="${GRADUS_EXPORT_ROOT:-$STAGE_BASE/gradus-mac-export}"
@@ -87,21 +84,13 @@ SIGN_SCRIPT="${INSTALL_SIGN_SCRIPT:-./sign-mac-bundle.sh}"
 VERIFY_SCRIPT="${INSTALL_VERIFY_SCRIPT:-./verify-mac-bundle.sh}"
 RUNTIME_BUILD_SCRIPT="${INSTALL_RUNTIME_BUILD_SCRIPT:-./build-gradus-runtime.sh}"
 SIGNING_IDENTITY="${INSTALL_SIGNING_IDENTITY:-Developer ID Application}"
-ALLOWED_UNTRACKED_SOURCE_REPORT="verifications/2026-08-09-internal-testflight-candidate-migration-verification.md"
 assert_source_checkout_clean() {
-  local root="$1" status_output status_line dirty=0
+  local root="$1" status_output
   if ! status_output="$(/usr/bin/git -C "$root" status --porcelain=v1 --untracked-files=all 2>/dev/null)"; then
     echo "FAIL: could not inspect source checkout status" >&2
     return 1
   fi
-  while IFS= read -r status_line; do
-    [[ -z "$status_line" ]] && continue
-    if [[ "$status_line" != "?? $ALLOWED_UNTRACKED_SOURCE_REPORT" ]]; then
-      dirty=1
-      break
-    fi
-  done <<< "$status_output"
-  if (( dirty )); then
+  if [[ -n "$status_output" ]]; then
     echo "FAIL: source checkout is dirty; install producer provenance from a clean revision" >&2
     return 1
   fi
@@ -310,8 +299,8 @@ if ((skip_build == 0)); then
 
   echo "==> Exporting for Developer ID distribution"
   # Export the same Developer ID-signed artifact that is installed locally.
-  # GradusMac consumes only its Application Support snapshot mirror; it never
-  # needs a Documents-folder grant for ordinary monitoring.
+  # Gradus consumes only its Application Support snapshot; it never needs a
+  # file-provider folder grant for ordinary monitoring.
   progress "Starting xcodebuild -exportArchive"
   xcodebuild -exportArchive \
     -archivePath "$ARCHIVE_PATH" \
@@ -349,8 +338,7 @@ if ! strip_and_verify "$APP_PATH" "exported"; then
   exit 65
 fi
 verify_provenance "$APP_PATH" "exported" || exit 65
-# The same structural audit the notarized release path runs, so a locally
-# installed build and a distributed one are held to one contract.
+# The structural audit every installed build must pass.
 if ! SOURCE_REVISION="$SOURCE_REVISION" "$VERIFY_SCRIPT" "$APP_PATH" --manifest "$MANIFEST_PATH"; then
   echo "FAIL: the exported bundle did not pass the structural audit." >&2
   exit 65
@@ -407,9 +395,9 @@ if ! ditto "$APP_PATH" "$STAGED_APP"; then
   exit 73
 fi
 
-# The strip that the notary path does not need. `ditto` into /Applications
-# re-tags the copy with com.apple.provenance even though the source was clean,
-# so the bundle that just passed verification above can fail here.
+# `ditto` into /Applications re-tags the copy with com.apple.provenance even
+# though the source was clean, so the bundle that just passed verification
+# above can fail here.
 echo "==> Verifying the staged copy in place"
 if ! strip_and_verify "$STAGED_APP" "staged"; then
   exit 65
@@ -551,4 +539,4 @@ fi
 
 echo "==> Done. $PRODUCT_NAME $incoming_version installed at $INSTALLED_APP"
 echo "    Gradus reads its credential-free snapshot from Application Support."
-echo "    It does not require Documents access for ordinary monitoring."
+echo "    Its logs stay under ~/Library/Logs/Gradus."

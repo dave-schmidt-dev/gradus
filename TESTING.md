@@ -24,50 +24,32 @@ visual coordinates or incidental text layout.
 
 ## Release requirements
 
-Internal TestFlight candidate tests must cover the candidate ledger's allowed
-transitions, digest/version predicates, fixture-only ASC pagination and strict
-version policy, and redacted processing/compliance/assignment receipt predicates.
-Release recovery tests also prove that incompatible legacy state is rejected
-during readiness before the local gate, delivered-but-unassigned rollover is
-bound to the exact receipt, chain-valid central upload, identity proof, and
-legacy allocation through the same predicate used by preparation, and emitted failure
-diagnostics satisfy the central closed schema without raw exception or process
-output.
-These checks prove local candidate safety only; they do not prove Apple upload,
-processing, installability, or App Store submission.
+Local installation is the release path. Before installing a build:
 
-The public release surface is intentionally two commands: `app/release-testflight`
-for the candidate prepare/upload workflow and `app/release-status` for local
-candidate status. The legacy `archive-upload-ios.sh` and `testflight-setup*`
-entry points remain readable and runnable only as compatibility implementation
-pieces; the candidate-bound bridge canary is now authorized.
+- Python tests must cover provider parsing, normalization, history, CLI, and
+  credential boundaries; Swift tests must cover shared `GradusKit` logic,
+  Mac/iOS behavior, widgets, and image snapshots.
+- `app/test-install-mac-local.sh`, `app/test-install-ios-local.sh`,
+  `app/test-mac-bundle-structure.sh`, `app/test-gate-selfcheck.sh`, and
+  `app/test-build-gradus-runtime.sh` cover the hermetic install, signing,
+  gate, and frozen-runtime contracts.
+- `app/test-gate.sh` must pass for the source being installed. Coupled
+  Mac/iOS changes follow the producer/consumer gate in
+  [`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md).
+- The local Mac installer requires a clean checkout and a Developer ID
+  Application identity; its signed-bundle manifest is the audit evidence.
+  There is no upload or remote distribution pipeline.
 
-`app/release-testflight --prepare-only` currently composes central `testflight`
-identity freeze with a local production build, archive, signing, and artifact
-verification stage. That behavior is retained only for compatibility and is
-not an approved current release route. The candidate-bound local gate provides
-source-bound app validation; it does not replace archive, signing, upload,
-processing, device, or owner evidence.
-
-Profile 2.0 adoption was proven historically for candidate
-`gradus-ios-18-a4acb3118b78faff`. Its `adoption-authorized` canary does not
-authorize candidate 1.9.0-24. The fixed wrappers remain fail-closed, and local
-adapter or fixture checks do not replace archive/upload, processing, device, or
-user-visible TestFlight evidence.
-
-`app/test_walkthrough.py` additionally proves that the dated release-owner
-walkthrough is bound to the candidate's source revision, project/artifact
-digests, version/build, and ledger record. It rejects missing route/control,
-role, disabled/recovery, or system-sheet coverage. The walkthrough is a
-TestFlight-only review artifact and does not replace device, account, or Apple
-processing evidence.
+These checks prove local behavior only; physical-device, signed-Keychain, and
+live CloudKit checks remain separate human-executed gates documented in
+[`RELEASE_CHECKLIST.md`](RELEASE_CHECKLIST.md).
 
 - Add the test to the correct Xcode target or Python test runner in the same
   change as the feature.
 - Ensure the test is included in `app/test-gate.sh`; an unregistered test file
   is not coverage.
-- Run focused tests where applicable, then run the candidate-bound local gate
-  against the exact release source.
+- Run focused tests where applicable, then run the local gate
+  (`bash app/test-gate.sh`) against the exact source.
 - Cover both success and meaningful failure/empty states for new sync or
   provider behavior.
 - A manual-only check is an exception, not a substitute. Use one only when
@@ -77,38 +59,40 @@ processing evidence.
 
 Gradus uses Swift Testing/XCTest for logic, XCUITest for iOS user flows, and
 swift-snapshot-testing for visual regression. `app/test-gate.sh` is the
-authoritative local app-validation gate used by `app/release_local_gate.py`.
-With no mode option it runs the full milestone gate, including the UI journeys.
-Its `--headless` mode is used for routine pre-push validation and omits exactly
-`GradusMacUI`, `GradusiOS-iPad`, and `GradusiOSUI`. Headless mode retains all
-static, hermetic, SwiftPM, Python, macOS/iOS unit, widget, and phone/pad density
-image-snapshot checks. It does not reset simulator UI sessions or invoke host
-HID, screen capture, or XCUITest. Expected-leg accounting subtracts those three
-omitted legs; it does not mark them as passed.
+authoritative local app-validation gate. With no mode option it runs the full
+milestone gate, including the UI journeys. Its `--headless` mode is used for
+routine pre-push validation and omits exactly `GradusMacUI`, `GradusiOS-iPad`,
+and `GradusiOSUI`. Headless mode retains all static, hermetic, SwiftPM, Python,
+macOS/iOS unit, widget, and phone/pad density image-snapshot checks. It does not
+reset simulator UI sessions or invoke host HID, screen capture, or XCUITest.
+Expected-leg accounting subtracts those three omitted legs; it does not mark
+them as passed.
 
 Every leg runs even after another fails, so one pass lists all failures. A passing
 leg is reused (`gate-leg <id>: reused`) when its inputs are byte-identical to an
 earlier pass in any worktree of this repository; the receipts live under
 `<git-common-dir>/release-receipts/gradus-ios` and expire after 14 days. Edit the
 globs in `.release/release-adapter.json` (`gateLegs`) when a leg starts reading a new
-file, or a stale receipt could be reused. `--release <candidate-id>` is the
-candidate-bound mode `app/release_local_gate.py` invokes, and `--ui-verify` is run
-only through `app/verify-release-ui`.
+file, or a stale receipt could be reused.
 
 The milestone gate runs, in order:
 
-1. the hermetic script suites — Mac notarization and signing, Mac bundle
-   structure, local Mac install, credential-bridge install, frozen-runtime build
-   and relocation, and iOS upload (inside-out nested signing, separate App Store
-   profile verification, version/build parity, and the diagnostics-aware producer
-   evidence source-flow contract),
+1. the hermetic script suites — Mac bundle signing and structure, gate
+   self-check, local Mac install, local iOS device install, and frozen-runtime
+   build and relocation,
 2. `swift test` over the **GradusKit** package (including atomic widget snapshot models),
 3. `pytest` over the **Python producer** suite,
-4. `xcodebuild test` for **GradusMac** unit tests and **GradusMacUITests** against
-   the exact local app product, plus **GradusiOS** (pinned iPhone simulator) and
-   **GradusWidget** (`GradusWidgetTests` unit and snapshot tests),
-5. `xcodebuild test -only-testing:GradusiOSUITests` on the pinned **iPad**
-   simulator.
+4. `xcodebuild test` for **GradusMac** unit tests,
+5. **GradusMacUITests** against the exact local app product,
+6. **GradusCredentialBridge** and **GradusRefreshAgent** unit tests,
+7. **GradusiOS** unit tests on the pinned iPhone simulator (excluding UI tests
+   and density snapshots),
+8. **GradusiOS** density image snapshots in separate phone and pad legs,
+9. **GradusWidget** (`GradusWidgetTests` unit and snapshot tests),
+10. `xcodebuild test -only-testing:GradusiOSUITests` on the pinned **iPad**
+    simulator, and
+11. `xcodebuild test -only-testing:GradusiOSUITests` on the pinned **iPhone**
+    simulator.
 
 Routine `xcodebuild test` legs pass `-collect-test-diagnostics never` to avoid
 Xcode's automatic diagnostic collection. Failed legs still preserve their
@@ -124,14 +108,14 @@ as headless CI cannot fully substitute for system WidgetKit presentation.
 Steps 2 and 3 are ordered before the simulator work so the gate fails fast, and
 they cost ~8s cold / <1s warm against several minutes for the simulator half.
 
-Step 5 exists because both size classes must be exercised (INV-12). iPhone and
-iPad now render the same dense layout, differing only in column count and
-whether each window row carries its reset time — so the interesting question is
-no longer "can this destination reach the layout at all" but "does the layout
-still behave when the adaptive column count resolves to more than one". Only
-the iPad destination answers that. Only the UI-test bundle runs there;
-rerunning the full iOS suite on a second simulator would roughly double the
-gate's slowest phase to re-prove device-independent behavior.
+The iPad UI leg exists because both size classes must be exercised (INV-12).
+iPhone and iPad now render the same dense layout, differing only in column
+count and whether each window row carries its reset time — so the interesting
+question is no longer "can this destination reach the layout at all" but "does
+the layout still behave when the adaptive column count resolves to more than
+one". Only the iPad destination answers that. Only the UI-test bundle runs
+there; rerunning the full iOS suite on a second simulator would roughly double
+the gate's slowest phase to re-prove device-independent behavior.
 
 `DensityLayoutXCUITests` deliberately does **not** skip by idiom. It did while
 the dense grid was iPad-only, and that skip was the file's one soft spot: a
@@ -166,12 +150,12 @@ from the upstream merge base (`git merge-base HEAD "$upstream"`), and supports a
 terminal when available so pre-commit's output capture does not turn the long run into a
 silent wait; `GRADUS_PROGRESS_DEVICE` overrides the mirror target for diagnostics and tests.
 Physical-device acceptance and signed-Keychain acceptance remain explicitly
-separate. App-specific candidate evidence is collected by the source-bound local release gate.
+separate human-executed gates.
 
 ### Mac bundle signing: hermetic tests are necessary and not sufficient
 
-`test-mac-bundle-structure.sh` (34 assertions), `test-notary-scripts.sh` (80
-assertions), and `test-install-mac-local.sh` (32 cases) fake every Xcode and system
+`test-mac-bundle-structure.sh`, `test-install-mac-local.sh`, and
+`test-install-ios-local.sh` fake every Xcode and system
 tool, so they run anywhere and touch nothing. They carry negative fixtures for
 unsigned nested code, an ad-hoc signature, a wrong Team ID, a non-Developer-ID
 identity, a missing hardened runtime, an absent secure timestamp, an unexpected
@@ -191,7 +175,7 @@ real thing and measuring the artifact:
   Xcode injects from the provisioning profile. The result is signed, hardened,
   timestamped, and holds no extra privilege; it simply cannot reach CloudKit.
 
-So a Mac release requires one real `./install-mac-local.sh --dry-run` against the
+So a Mac install requires one real `./install-mac-local.sh --dry-run` against the
 host's actual Developer ID identity in addition to the hermetic suites, and the
 `build/gradus-mac-bundle-manifest.json` it emits is the evidence — every code item's
 identity, Team ID, hardened-runtime flag, architectures, and entitlement set. Check
@@ -219,8 +203,8 @@ Refresh baselines only from an exact local result bundle after reviewing every
 rendered image. For a deliberate OS upgrade, verify the intended Xcode and iOS
 runtime pins, replace `app/.macos-version` with the new exact
 `sw_vers -productVersion`, regenerate and review the affected baselines on that
-host, then rerun `bash app/test-gate-selfcheck.sh` and the candidate-bound local
-gate. Do not change the pin just to bypass a preflight mismatch.
+host, then rerun `bash app/test-gate-selfcheck.sh` and `bash app/test-gate.sh`.
+Do not change the pin just to bypass a preflight mismatch.
 
 ## Cross-language rules: shared truth tables
 

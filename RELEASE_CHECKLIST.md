@@ -57,10 +57,9 @@ duplicate that invariant's contract.
 For a cross-platform release:
 
 1. Identify the producer, consumer, and shared contract in the release notes.
-2. Run the local gate (`app/test-gate.sh`), which binds the readiness manifest to
-   the current and checked-tree source digests. Retain its passing local-gate
-   proof as exact-source verification evidence; the `GradusMacUI` leg launches
-   the exact locally built GradusMac app product.
+2. Run the local gate (`bash app/test-gate.sh`) for the source being verified
+   and retain its passing output as exact-source verification evidence; the
+   `GradusMacUI` leg launches the exact locally built GradusMac app product.
 3. Run the scripted CloudKit schema-parity check — no manual CloudKit Console
    comparison required:
 
@@ -209,22 +208,22 @@ therefore runs this gate.
    `.release-state/evidence/<slug>/`. `$TMPDIR` ages out and the next run's clean step
    deletes the manifest.
 
-The export is staged outside the checkout because `~/Documents` is synced by the
-iCloud Drive file provider, which re-stamps `com.apple.FinderInfo` onto `.app`
-directories within about two seconds of it being cleared; `codesign` refuses such an
-item and `ditto` would copy it into the zip sent to Apple. `GRADUS_EXPORT_ROOT`
-overrides the staging root. The signer refuses any file-provider-managed destination
-and has no override flag — if it refuses, move the destination, do not defeat it.
+The export is staged outside the checkout because a file-provider-managed folder
+can re-stamp `com.apple.FinderInfo` onto `.app` directories within about two
+seconds of it being cleared; `codesign` refuses such an item and `ditto` would
+copy it into the staged archive. `GRADUS_EXPORT_ROOT` overrides the staging
+root. The signer refuses any file-provider-managed destination and has no
+override flag — if it refuses, move the destination, do not defeat it.
 
 ## Live signed-Keychain validation gate (human-executed)
 
 Identity-bound Keychain ACLs cannot be exercised by an unsigned test binary, so
 `app/test-gate.sh` stubs the `security` command and never touches a live Keychain
-item. Before shipping a candidate that changes Claude or OpenCode Go
-credential reads, the release owner runs this gate by hand against the signed,
-installed candidate:
+item. Before shipping a build that changes Claude or OpenCode Go credential
+reads, the release owner runs this gate by hand against the signed, installed
+build:
 
-1. Install the signed candidate and confirm its Developer ID identity with
+1. Install the signed build and confirm its Developer ID identity with
    `codesign -dv --verbose=4` before granting anything.
 2. Run one refresh and confirm each Keychain-backed provider returns real windows
    without a Keychain prompt loop, using the fixed items `Claude Code-credentials`
@@ -242,8 +241,8 @@ signed binary produced, not something a unit test can assert.
 ## Live iOS background-sync physical verification gate (separately authorized)
 
 Run this protocol only after the release owner authorizes signed-device
-testing. Record the results privately against the candidate. Simulator runs
-and automated gate receipts do not satisfy this check. Private diagnostic files (`sync-wake-history.json` and
+testing. Record the results privately against the build. Simulator runs and
+automated gate receipts do not satisfy this check. Private diagnostic files (`sync-wake-history.json` and
 `push-diagnostics.json`) must never be pasted into documentation, issues, or
 release notes.
 
@@ -279,8 +278,8 @@ release notes.
   app cards and `GradusWidget` match, and confirm no duplicate warning or reset
   alerts appear.
 
-**Rollback.** For an undistributed change, revert the commit before preparing a
-candidate. For a deployed build, ship a successor that stops scheduling new
+**Rollback.** For an undistributed change, revert the commit before building a
+local install. For a deployed build, ship a successor that stops scheduling new
 requests, cancels only the owned `com.zerodelta.gradus.ios.refresh` identifier,
 keeps an inert registered handler during transition, and retains the existing
 local cache, CloudKit change tokens and diagnostics.

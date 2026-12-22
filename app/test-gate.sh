@@ -522,7 +522,7 @@ run_with_deadline() {
     return 2
   fi
 
-  local marker child_pid watchdog_pid command_status
+  local marker child_pid deadline_pid command_status
   marker="$(mktemp "${TMPDIR:-/tmp}/gradus-test-deadline.XXXXXX")" || return 1
   rm -f "$marker"
   echo "==> $label (deadline ${deadline_seconds}s)"
@@ -543,15 +543,15 @@ run_with_deadline() {
       fi
     fi
   ) >/dev/null 2>&1 &
-  watchdog_pid=$!
+  deadline_pid=$!
 
   if wait "$child_pid"; then
     command_status=0
   else
     command_status="$?"
   fi
-  kill "$watchdog_pid" >/dev/null 2>&1 || true
-  wait "$watchdog_pid" >/dev/null 2>&1 || true
+  kill "$deadline_pid" >/dev/null 2>&1 || true
+  wait "$deadline_pid" >/dev/null 2>&1 || true
   if [[ -s "$marker" ]]; then
     command_status=124
     echo "FAIL: $label exceeded ${deadline_seconds}s; terminating" >&2
@@ -564,7 +564,7 @@ run_with_deadline() {
 
 # Say so when a leg was killed rather than failed.
 #
-# The watchdog above writes the marker before it signals, so a termination
+# The deadline timer above writes the marker before it signals, so a termination
 # status reaching here with an empty marker came from outside this gate --
 # `apple-ui-test-lock` handing the machine to another holder, a harness
 # timeout, or someone at the keyboard. Without this the leg printed the same
@@ -641,9 +641,9 @@ run_gradus_kit_tests() {
   local scratch_dir status=0
   scratch_dir="$(mktemp -d "${TMPDIR:-/private/tmp}/gradus-kit-tests.XXXXXX")" || return 1
 
-  # SwiftPM's in-checkout test bundle inherits File Provider metadata under
-  # ~/Documents, which codesign rejects as resource-fork/Finder detritus. Keep
-  # the entire disposable build outside the synced checkout instead of
+  # SwiftPM's in-checkout test bundle inherits File Provider metadata, which
+  # codesign rejects as resource-fork/Finder detritus. Keep the entire
+  # disposable build outside the file-provider-managed checkout instead of
   # mutating the package cache or weakening signing.
   assert_counting_leg "swift-testing" swift test \
     --package-path GradusKit \
@@ -955,10 +955,10 @@ leg_mac_unit() {
   echo "==> xcodebuild test — GradusMac (platform=macOS)"
   # Tests execute local Debug products and do not produce a distributable artifact.
   # Keeping signing disabled here avoids provisioning/account state becoming a false test gate;
-  # archive, export, and notarization scripts retain their normal signing paths.
+  # archive and export scripts retain their normal signing paths.
   # INV-7 runs inside the hosted GradusMac test process. Stage exactly the source
   # tree it scans outside the checkout before launching that host, then pass the
-  # staged root explicitly so the test never reads ~/Documents through #filePath.
+  # staged root explicitly so the test never reads the file-provider-managed checkout through #filePath.
   mkdir -p "$(dirname "$gradus_mac_inv7_source_root")"
   /usr/bin/ditto "$GATE_REPO_ROOT/app/GradusMac/." "$gradus_mac_inv7_source_root"
   staged_gradus_mac_file="$(find "$gradus_mac_inv7_source_root" -type f -print -quit)"
@@ -1044,9 +1044,9 @@ leg_mac_helpers() {
   ensure_xcode_env || return $?
 
   echo "==> xcodebuild test — GradusCredentialBridge (platform=macOS)"
-  # These structural tests must not open the checkout below ~/Documents from the
-  # hosted XCTest process. Stage exactly the files and trees they inspect under
-  # gate-owned DerivedData, preserving the app/repository layout they validate.
+  # These structural tests must not open the file-provider-managed checkout from
+  # the hosted XCTest process. Stage exactly the files and trees they inspect
+  # under gate-owned DerivedData, preserving the app/repository layout they validate.
   mkdir -p "$gradus_bridge_source_root/GradusCredentialBridgeCore"
   /bin/cp "$GATE_REPO_ROOT/app/project.yml" "$gradus_bridge_source_root/project.yml"
   /bin/cp "$GATE_REPO_ROOT/app/GradusCredentialBridgeCore/Bridge.swift" \

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import stat
 import subprocess
 import tempfile
@@ -438,32 +439,36 @@ class SafariFreeProviderTests(unittest.TestCase):
             provider.fetch()
 
 
-class KeychainDocumentationContractTests(unittest.TestCase):
-    """Docs must state the Keychain contract the automated suite cannot prove."""
+class KeychainBoundaryFactsTests(unittest.TestCase):
+    """Pin the Keychain and bridge-cleanup facts behind the credential boundary."""
 
-    @staticmethod
-    def _docs(*names: str) -> str:
-        root = Path(__file__).parents[1]
-        joined = "\n".join((root / name).read_text(encoding="utf-8") for name in names)
-        return " ".join(joined.lower().split())
+    ROOT = Path(__file__).parents[1]
 
-    def test_docs_describe_the_read_only_keychain_boundary(self) -> None:
-        docs = self._docs("README.md", "INVARIANTS.md")
+    def test_keychain_providers_only_use_read_only_lookup(self) -> None:
+        provider_sources = "\n".join(
+            path.read_text(encoding="utf-8")
+            for path in (self.ROOT / "gradus" / "providers").glob("*.py")
+        )
 
-        self.assertIn("read fixed macos keychain generic-password items read-only", docs)
-        self.assertIn("no refresh, no write-back, and no browser cookie", docs)
+        self.assertIn('"find-generic-password"', provider_sources)
+        self.assertNotIn("add-generic-password", provider_sources)
+        self.assertNotIn("delete-generic-password", provider_sources)
+        self.assertIn('"Claude Code-credentials"', provider_sources)
+        self.assertIn('"OpenCode Go"', provider_sources)
+        self.assertIn('"gemini"', provider_sources)
 
-    def test_docs_describe_the_one_way_rollback_shape(self) -> None:
-        docs = self._docs("README.md", "INVARIANTS.md")
+    def test_bridge_removes_leftover_browser_caches(self) -> None:
+        bridge = (self.ROOT / "app" / "GradusCredentialBridgeCore" / "Bridge.swift").read_text(
+            encoding="utf-8"
+        )
 
-        self.assertIn("opencode_go_cookies.json", docs)
-        self.assertIn("a new bridge release plus a fresh full disk access grant", docs)
-        self.assertIn("dormant browser path", docs)
-
-    def test_docs_name_the_separate_live_signed_keychain_validation_gate(self) -> None:
-        docs = self._docs("README.md", "INVARIANTS.md", "RELEASE_CHECKLIST.md")
-
-        self.assertIn("live signed-keychain validation", docs)
-        self.assertIn("separate human-executed gate", docs)
-        self.assertIn("outside `app/test-gate.sh`", docs)
-        self.assertIn("live signed-keychain validation gate (human-executed)", docs)
+        for filename in ("cursor_token.json", "opencode_go_cookies.json"):
+            self.assertEqual(bridge.count(filename), 1)
+        match = re.search(
+            r"private static func removeLegacyProviderCaches.*?\n    \}",
+            bridge,
+            re.DOTALL,
+        )
+        self.assertIsNotNone(match)
+        assert match is not None
+        self.assertIn("removeItem", match.group(0))

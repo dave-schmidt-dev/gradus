@@ -12,11 +12,11 @@
 #     CodeDirectory v=20400 ... flags=0x2(adhoc)
 #     Signature=adhoc
 #
-# An ad-hoc nested binary fails `codesign --verify --strict` and is rejected by
-# the notary service, so the frozen runtime must be re-signed with the same
-# Developer ID identity as everything else, and each of its ~40 Mach-O files
-# individually: notarization requires a signature and the hardened runtime on
-# every executable page in the bundle, not just on the outermost seal.
+# An ad-hoc nested binary fails `codesign --verify --strict`, so the frozen
+# runtime must be re-signed with the same Developer ID identity as everything
+# else, and each of its ~40 Mach-O files individually: verification expects a
+# signature and the hardened runtime on every executable page in the bundle,
+# not just on the outermost seal.
 #
 # ## Why not `--deep`
 #
@@ -31,15 +31,13 @@
 #
 # ## Why a synced folder cannot hold the artifact
 #
-# macOS file providers -- iCloud Drive's Desktop & Documents sync, OneDrive,
-# and friends -- stamp `com.apple.FinderInfo` on every `.app` directory they
-# manage, and re-apply it within about two seconds of it being cleared.
-# Measured on this checkout, which lives under a synced ~/Documents. codesign
-# refuses to sign or verify anything carrying that attribute ("resource fork,
-# Finder information, or similar detritus not allowed"), so a bundle signed
-# inside a managed folder loses that race no matter how carefully it is
-# cleaned -- and `ditto` would copy the attribute straight into the zip that
-# goes to Apple. This script refuses to sign under a file-provider domain
+# macOS file providers -- iCloud Drive, OneDrive, and friends -- stamp
+# `com.apple.FinderInfo` on every `.app` directory they manage, and re-apply it
+# within about two seconds of it being cleared. Measured on a synced checkout:
+# codesign refuses to sign or verify anything carrying that attribute
+# ("resource fork, Finder information, or similar detritus not allowed"), so a
+# bundle signed inside a managed folder loses that race no matter how carefully
+# it is cleaned. This script refuses to sign under a file-provider domain
 # rather than produce an artifact that cannot be verified.
 #
 # ## Ordering contract
@@ -59,9 +57,9 @@
 # `com.apple.application-identifier` and `com.apple.developer.team-identifier`,
 # which Xcode injects from the provisioning profile. Re-signing the wrapper
 # from the source file alone drops those two, and nothing complains -- the
-# bundle still verifies strictly, still notarizes, and then cannot reach
-# CloudKit on the customer's Mac because it no longer matches the profile
-# embedded beside it. `--preserve-entitlements` re-applies each item's own
+# bundle still verifies strictly, still passes its signature checks, and then
+# cannot reach CloudKit on the customer's Mac because it no longer matches the
+# profile embedded beside it. `--preserve-entitlements` re-applies each item's own
 # existing blob instead, so a re-sign is a re-sign and not a silent demotion.
 #
 # Usage:
@@ -165,7 +163,7 @@ progress() {
 }
 
 # Every codesign invocation in this script goes through here, so the flags that
-# make a bundle notarizable cannot drift apart between call sites.
+# make a bundle verifiable cannot drift apart between call sites.
 #
 # Each call with `--timestamp` is a round trip to Apple's timestamp authority,
 # and the frozen runtime alone is forty-odd of them. Without a line per item
@@ -293,8 +291,8 @@ if [[ "$PRESERVE_ENTITLEMENTS" == "1" ]] &&
   echo "      A Release export is signed with the CloudKit and push grants from" >&2
   echo "      GradusMacProduction.entitlements plus the identifiers Xcode injects" >&2
   echo "      from the provisioning profile. An empty blob means the export is" >&2
-  echo "      wrong, and signing it would ship an app that notarizes and then" >&2
-  echo "      cannot reach CloudKit." >&2
+  echo "      wrong, and signing it would ship an app that passes verification" >&2
+  echo "      and then cannot reach CloudKit." >&2
   exit 65
 fi
 

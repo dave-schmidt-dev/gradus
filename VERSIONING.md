@@ -1,22 +1,22 @@
 # Gradus app versioning
 
 This is the normative versioning policy for Gradus. It separates the product
-version a user sees from the build identifier Apple requires for every upload.
+version a user sees from the build identifier Apple requires for app bundles.
 
 ## The two Apple identifiers
 
 | Setting | Meaning | Example | Rule |
 | --- | --- | --- | --- |
 | `MARKETING_VERSION` / `CFBundleShortVersionString` | Product release version | `1.4.1` | Semantic version; changes only when the product release changes |
-| `CURRENT_PROJECT_VERSION` / `CFBundleVersion` | Apple build identifier | `10` | Monotonically increasing integer; every uploaded archive needs a new value |
+| `CURRENT_PROJECT_VERSION` / `CFBundleVersion` | Apple build identifier | `10` | Monotonically increasing integer; every new build/install needs a new value |
 
-TestFlight should be read as `1.4.1 (10)`: product version `1.4.1`, build
-`10`. The build number is not the patch component and must never be rendered
-as `1.4.10`.
+A build is read as `1.4.1 (10)`: product version `1.4.1`, build `10`. The
+build number is not the patch component and must never be rendered as
+`1.4.10`.
 
-The existing `1.4` TestFlight train, including builds 8–10, is legacy history.
-Do not rewrite App Store Connect's recorded versions. The next product-version
-bump should use three components, such as `1.4.1`.
+The `1.4` builds, including builds 8-10, are historical records. Do not rewrite
+already-installed versions. Product-version bumps use three components, such as
+`1.4.1`.
 
 ## Semantic version rules
 
@@ -35,55 +35,48 @@ the producer/consumer release under `RELEASE_CHECKLIST.md`.
 
 ## Release-train and log rules
 
-1. Choose the semantic product version before the release gate starts.
+1. Choose the semantic product version before the local gate starts.
 2. Create one user-facing `CHANGELOG.md` entry per semantic product version.
-3. Record individual Apple build attempts, superseded candidates, and the
-   reason for any re-upload in local `HISTORY.md`, not as duplicate semantic
-   releases in `CHANGELOG.md`.
+3. Record individual build attempts, superseded builds, and the reason for any
+   reinstall in local `HISTORY.md`, not as duplicate semantic releases in
+   `CHANGELOG.md`.
 4. A second build with the same marketing version is allowed only for a
-   release-blocking correction or a failed/superseded candidate. It remains
-   the same release train and is labeled by build number only.
+   release-blocking correction or a failed/superseded build. It remains the
+   same release train and is labeled by build number only.
 5. Small non-blocking changes wait for the next patch release instead of
-   creating another overnight TestFlight build. "Small non-blocking" means
+   creating another immediate build. "Small non-blocking" means
    cosmetic/non-functional -- it does not mean iOS-visible changes go
    unshipped. A change that alters what the iOS app shows or does (a bug fix,
    a UI correction, a new feature) is not done until it has a semantic
-   version bump (patch at minimum, per the rules above) and a new TestFlight
-   build. This rule governs batching *trivial* tweaks into that release; it
-   is not a default to skip releasing shipped code altogether. If the change
-   is coupled (see "Coupled platform releases" below), bump both targets.
-6. A release candidate is not prepared or uploaded until its code, documentation,
-   review, and required producer/consumer verification are complete.
-7. The candidate ledger binds one source/project/artifact/version/build tuple;
-   upload acceptance, processing/compliance, and internal-group assignment are
-   separate receipt predicates. A candidate is not an App Store submission.
-
-The Apple upload script owns build-number allocation by querying App Store
-Connect. Never hand-edit a previously used build number or treat the checked-in
-build number as the source of truth for the next upload.
+   version bump (patch at minimum, per the rules above) and a new build. This
+   rule governs batching *trivial* tweaks into that release; it is not a
+   default to skip releasing shipped code altogether. If the change is coupled
+   (see "Coupled platform releases" below), bump both targets.
+6. A build is not prepared or installed until its code, documentation, review,
+   and required producer/consumer verification are complete.
+7. Gradus ships by local installation. There is no upload or store-submission
+   pipeline; the checked-in build number is bumped by hand together with the
+   product version and is never reused.
 
 ## Coupled platform releases
 
 When an iOS feature consumes a Mac-published field, record, or behavior, the
 Mac producer and iOS consumer share one semantic release train. Build and test
-both, verify the Mac publish in the matching CloudKit environment, and upload
-the iOS artifact only after that evidence exists. A local Mac republish does
-not require notarization; a distributed Mac artifact does.
+both, verify the Mac publish in the matching CloudKit environment, and build and
+install the iOS artifact only after that evidence exists.
 
 **GradusMac, GradusiOS, and GradusWidget carry the same `MARKETING_VERSION`.**
 Sharing a release train means sharing its number: when a train ships coupled
 behavior or widget updates, bump all three targets in `app/project.yml` to the
 same semantic version in the same change.
 
-**GradusWidget requires strict `CURRENT_PROJECT_VERSION` build-number parity with GradusiOS.**
-While Mac build numbers stay independent (allocated locally), Apple strictly
-enforces that an embedded app extension's `CFBundleVersion` matches its containing
-app's `CFBundleVersion` during App Store Connect upload processing. The iOS build
-bump (`archive-upload-ios.sh`) writes the allocated build number to both `GradusiOS`
-and `GradusWidget` targets simultaneously, and `test-gate-selfcheck.sh` enforces
-this parity with mutation tests.
+**GradusWidget keeps `CURRENT_PROJECT_VERSION` build-number parity with
+GradusiOS.** While Mac build numbers are independent, an embedded app extension
+must carry the same `CFBundleVersion` as its containing app. Keep the
+`GradusiOS` and `GradusWidget` build numbers equal in `app/project.yml`;
+`app/test-gate-selfcheck.sh` enforces this parity with mutation tests.
 
-The Mac is not exempt because it is undistributed. It sat at `0.1.0` through
+The Mac is not exempt because it is installed locally. It sat at `0.1.0` through
 the `1.5.0` train while containing that train's pace-ramp behavior, which made
 its version string useless for the one question it exists to answer: whether an
 installed copy has the coupled change. A producer whose version cannot be
@@ -94,10 +87,11 @@ only reaches the running app when the bundle is rebuilt and swapped into
 `/Applications`. Bump and rebuild together, or the repo and the menu bar
 disagree.
 
-The Mac version now covers more than the menu bar. `Gradus.app` carries the
+The Mac version covers more than the menu bar. `Gradus.app` carries the
 background agent, the credential bridge, and the frozen Python producer as nested
 helpers, all sharing the wrapper's `CFBundleShortVersionString`/`CFBundleVersion`, so a
 Mac bump is a statement about the whole refresh pipeline rather than the UI alone.
-`install-mac-local.sh` prints the installed and incoming versions before it swaps, and
-`build/gradus-mac-bundle-manifest.json` records them beside every code item's identity —
-that manifest, not the menu bar's About string, is what a release record should cite.
+`app/install-mac-local.sh` prints the installed and incoming versions before it
+swaps, and `app/build/gradus-mac-bundle-manifest.json` records them beside every
+code item's identity -- that manifest, not the menu bar's About string, is what a
+release record should cite.

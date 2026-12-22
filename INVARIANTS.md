@@ -22,34 +22,37 @@ rationale: The snapshot files are read by a separate repo (review-plugin router)
   copied verbatim into the file: it is held to a sanitized provider message (`--debug` retains only
   safe status or exception type, never raw response text) and hard-capped at the persistence boundary, pinned
   by the companion gate test_payload_error_carries_no_raw_payload. Hence area now includes providers/*.py,
-  where that error string is constructed. The history writer accepts only an existing, validated schema-v2
-  payload plus fixed provider-owned safe provenance descriptors; it does not widen the allowlist or persist raw
-  upstream data.
+  where that error string is constructed.
   Codex banked count travels separately from ProviderSnapshot.data into an exact-shape 0600
   sidecar only after successful v2 read-back and history append. Its public fields are bounded count,
   random generation, and timestamps; identity and HMAC key stay out of all public state and logs.
-  In source mode only, the schema-v2 writer also atomically mirrors that same allowlisted payload to
-  `~/Library/Application Support/Gradus/snapshot-v2.json` for legacy GradusMac rollback. This consumer
-  copy is not a router input and never aliases the source or installed canonical. Installed mode writes
-  no legacy mirror. `tests/test_snapshot.py::RuntimePathPolicyTests` gates mode selection and nonaliasing.
+  Each mode writes only its own root: source mode `.state`, installed mode
+  `~/Library/Application Support/Gradus/Installed`. There is no secondary or fallback snapshot path
+  between them, so a stale snapshot from a stopped producer cannot appear as fresh data.
+  History stays in the credential-free state root under `history/YYYY-MM-DD.jsonl` at 0700/0600;
+  it is append-only and pruned for seven days by UTC date partition. The history writer accepts
+  only an existing, validated schema-v2 payload plus fixed provider-owned safe provenance
+  descriptors; it does not widen the allowlist or persist raw upstream data.
+  `tests/test_snapshot.py::RuntimePathPolicyTests` gates mode selection and nonaliasing.
 
-### INV-2 — The machine-safe (--json / --write-snapshot) paths have zero credential side effects
+### INV-2 — The machine-safe --json and historical-query reader paths have zero credential side effects
 area: ["gradus/providers/*.py", "gradus/__main__.py", "app/build-gradus-runtime.sh", "app/test-build-gradus-runtime.sh"]
-gate_test: tests/test_main.py::test_write_snapshot_is_read_only_no_side_effects
+gate_test: tests/test_main.py::test_json_engages_headless_no_side_effects
 threshold: 3
-rationale: Machine-readable --json and headless --write-snapshot surfaces must never spawn a browser,
+rationale: Machine-readable --json and historical-query surfaces must never spawn a browser,
   fire a notification, run a cookie-extraction subprocess (Keychain/TCC prompt = a block), refresh a
   token, or evict a cookie cache the GUI TUI relies on. Missing/expired/rejected creds → ok:false.
-  The gate asserts neither subprocess.Popen nor subprocess.run runs and no cred/cache file is written,
-  INCLUDING on the cached-cred→HTTP-401 recovery path. --write-snapshot writes only its declared v1/v2
-  snapshot outputs plus the credential-free history journal after schema-v2 read-back; --json and historical
-  queries are read-only. Credential-aware background refresh is governed by INV-8.
+  The gate asserts --json engages headless and neither subprocess.Popen nor subprocess.run runs and no
+  cred/cache file is written, INCLUDING on the cached-cred→HTTP-401 recovery path covered by
+  HeadlessReadOnlyTests. --json and historical queries are read-only; only explicit --refresh-snapshot
+  writes the declared v1/v2 snapshots, the credential-free history journal after schema-v2 read-back,
+  and the optional banked sidecar. Credential-aware background refresh is governed by INV-8.
   The banked Keychain helper runs only after an explicit producer commit, or under the attended
-  --authorize-banked-access action. --json and legacy readers never invoke it.
+  --authorize-banked-access action. --json and other readers never invoke it.
   The frozen `GradusRuntime.app` ships these same surfaces, so the hermetic runtime build and
   relocation suite is part of this area: it runs the frozen binary with no host Python on PATH
   and with `_MEIPASS2`/`PYTHONHOME`/`PYTHONPATH`/`DYLD_*` poisoned, and fails if a provider child
-  inherits any of them. A signed candidate additionally has to be executed, not only verified —
+  inherits any of them. A signed build additionally has to be executed, not only verified —
   hardened-runtime restrictions can break the PyInstaller bootstrap in ways no signature check
   can see.
 
@@ -88,7 +91,7 @@ rationale: The router asserts schema_version. Both versioned files always carry 
   remain internal metadata and drive both reset_iso and pace_delta from the same target.
 
 ### INV-6 — Browser-derived credentials cross one app boundary and stay private at rest
-area: ["app/GradusCredentialBridge/**", "app/GradusCredentialBridgeCore/**", "app/GradusCredentialBridgeTests/**", "app/project.yml", "app/sign-mac-bundle.sh", "app/verify-mac-bundle.sh", "app/test-mac-bundle-structure.sh", "gradus/paths.py", "gradus/providers/*.py", "launchd/*", "gradus/history.py"]
+area: ["app/GradusCredentialBridge/**", "app/GradusCredentialBridgeCore/**", "app/GradusCredentialBridgeTests/**", "app/project.yml", "app/sign-mac-bundle.sh", "app/verify-mac-bundle.sh", "app/test-mac-bundle-structure.sh", "gradus/paths.py", "gradus/providers/*.py", "gradus/history.py"]
 gate_test: app/test-gate.sh::GradusCredentialBridge
 threshold: 3
 rationale: Safari-derived provider cookies are read only by the Developer-ID-signed
@@ -102,11 +105,11 @@ rationale: Safari-derived provider cookies are read only by the Developer-ID-sig
   Keychain-backed and has no Safari cache; OpenCode Go is also Keychain-backed, reading fixed
   generic-password items read-only with no refresh or write-back.
   Python providers consume the allowlisted bridge caches only; neither they,
-  GradusMac, GradusRefreshAgent, the frozen runtime packaging, nor the launchd wrapper may read Safari, Chrome,
-  Desktop databases, or a credential file fallback. In the normal bundled path, macOS attributes the nested bridge's
+  GradusMac, GradusRefreshAgent, nor the frozen runtime packaging may read Safari, Chrome,
+  Desktop databases, or a credential file fallback. In the bundled path, macOS attributes the nested bridge's
   protected-file read to the outer `Gradus.app`, so Full Disk Access is granted once to that responsible bundle. The
   source boundary remains narrower than the TCC identity: only the nested bridge contains Safari-reading code, and
-  the UI, agent, Python runtime, and shell wrapper never receive cookie material. Codex auth.json
+  the UI, agent, and Python runtime never receive cookie material. Codex auth.json
   retains the Python private-write helper; raw-body debug dumps are disabled. The counted bridge gate proves fixed operations, typed recovery, structural isolation, parser allowlists,
   nested identity/embedding, payload boundaries, and file modes; provider
   tests tripwire prohibited browser paths, and `tests/test_snapshot.py::RuntimePathPolicyTests` rejects
@@ -125,7 +128,7 @@ rationale: Safari-derived provider cookies are read only by the Developer-ID-sig
   is a new bridge release plus a fresh Full Disk Access grant, never a flag flip on a dormant browser path.
   Automated tests stub the `security` command and never touch a live Keychain item, because identity-bound
   Keychain ACLs cannot be exercised by an unsigned test binary; live signed-Keychain validation is therefore a
-  separate human-executed gate against a signed installed candidate, deliberately outside `app/test-gate.sh`.
+  separate human-executed gate against a signed installed build, deliberately outside `app/test-gate.sh`.
   The bridge's separate identity is a signing property, not only a project-structure one, so the
   bundle auditor is in this area: it proves every nested Mach-O carries the Developer ID identity,
   the expected Team ID, and the hardened runtime, and that the bridge holds no entitlement of its
@@ -133,9 +136,9 @@ rationale: Safari-derived provider cookies are read only by the Developer-ID-sig
   inventory deepest-first and never relies on `codesign --deep`, which remains verification-only.
   The Settings recovery flow reveals the running outer `Gradus.app`, matching the installed TCC attribution; revealing
   or granting the nested helper creates a separate-looking UI entry that the bundled refresh path does not consume.
-  The standalone `~/Applications/GradusCredentialBridge.app` installed by
-  `app/install-credential-bridge.sh` is retained for one release as the rollback shape only, and
-  holds its own separate TCC grant.
+  The old standalone bridge installer and rollback job are removed; only the nested bridge inside
+  `Gradus.app` ships. History partitions and its lock file are also private 0600 files inside a
+  0700 credential-free directory.
 
 ### INV-7 — The CloudKit publisher takes its snapshot data through a single injected snapshot-path dependency, and its source references no credential path
 area: ["app/GradusMac/**", "app/GradusKit/**"]
@@ -153,28 +156,27 @@ rationale: The Mac app runs on the same machine holding live credentials in `.ca
   `~/Library/Application Support/Gradus/Installed/snapshot-v2.json`, which is the same file the nested
   GradusRefreshAgent writes (`AgentPaths.installed`) and the same file the frozen runtime and `--json`
   resolve through `gradus.paths.installed_runtime_paths`; `publish-evidence.json` is its sibling.
-  There is deliberately no fallback to the legacy `Gradus/snapshot-v2.json` mirror, which exists only so a
-  rollback to the retired launchd job has a writable path — reading it would let a stale snapshot from a
-  dead producer present as fresh data. `tests/test_snapshot.py::InstalledSnapshotParityTests` holds the four
-  surfaces to one path and tripwires any checkout, `.venv`, loose-wrapper, or legacy-job reference in the
-  installed pipeline. The publish boundary itself is unchanged by the single-bundle migration: the publisher
-  still carries only SnapshotPayload provider/window fields to CloudKit and never a credential, and renaming
-  the shipped wrapper to `Gradus.app` leaves the `com.zerodelta.gradus.mac` bundle identifier and the
-  `iCloud.com.zerodelta.gradus` container exactly as they were.
+  There is deliberately no fallback to any other snapshot path: reading a stale copy from a dead
+  producer would let it present as fresh data. `tests/test_snapshot.py::InstalledSnapshotParityTests`
+  holds the four surfaces to one path and tripwires any checkout, `.venv`, loose-wrapper, or
+  retired-job reference in the installed pipeline. The publish boundary itself is unchanged by the
+  single-bundle migration: the publisher still carries only SnapshotPayload provider/window fields to
+  CloudKit and never a credential, and renaming the shipped wrapper to `Gradus.app` leaves the
+  `com.zerodelta.gradus.mac` bundle identifier and the `iCloud.com.zerodelta.gradus` container exactly
+  as they were.
   Reset-alert observation derives `agent-status.json` and `banked-observation-v1.json` from that same
   injected snapshot URL. The local observers stay within the canonical Installed directory and never
-  consult the private cache or legacy mirror. Mac-local observation and permission recovery start
-  independently of CloudKit setup; test fixtures use temporary paths and fake schedulers.
+  consult the private cache. Mac-local observation and permission recovery start independently of
+  CloudKit setup; test fixtures use temporary paths and fake schedulers.
 
 ### INV-8 — Credential-aware background refresh is explicit, single-flight, and progress-visible
-area: ["gradus/paths.py", "gradus/__main__.py", "gradus/publisher_watchdog.py", "gradus/providers/*.py", "launchd/*", "app/GradusRefreshAgent/**", "app/GradusRefreshAgentTests/**", "app/GradusMac/Resources/com.zerodelta.gradus.refresh-agent.plist", "app/verify-mac-bundle.sh", "app/GradusMac/LegacyRuntimeMigrator.swift"]
+area: ["gradus/paths.py", "gradus/__main__.py", "gradus/providers/*.py", "app/GradusRefreshAgent/**", "app/GradusRefreshAgentTests/**", "app/GradusMac/Resources/com.zerodelta.gradus.refresh-agent.plist", "app/verify-mac-bundle.sh", "app/install-mac-local.sh"]
 gate_test: app/test-gate.sh
 threshold: 3
 rationale: Only the explicit --refresh-snapshot command may use non-headless provider behavior for
   unattended observation. It acquires one private per-root single-flight lock before provider initialization:
   source `.state/.refresh-snapshot.lock` or installed
-  `~/Library/Application Support/Gradus/Installed/.refresh-snapshot.lock`. These locks are intentionally
-  independent because migration serialization requires verified legacy quiescence; the modes never share a
+  `~/Library/Application Support/Gradus/Installed/.refresh-snapshot.lock`. The modes never share a
   canonical writer or infer mode from a path. The bundled-agent contract rejects an absent, source, or unknown
   marker and accepts only `GRADUS_RUNTIME_MODE=installed`, gated by
   `tests/test_snapshot.py::RuntimePathPolicyTests`.
@@ -187,10 +189,10 @@ rationale: Only the explicit --refresh-snapshot command may use non-headless pro
   producer still runs and the final status is a degraded success. Producer failure, cancellation, and final
   status-write failure restore the prior complete snapshots. The agent lock is deliberately distinct from the
   producer's `.refresh-snapshot.lock`, which the child acquires itself. Refresh reports safe progress through
-  provider and persistence waits, and never routes --json or
-  --write-snapshot through credential-aware behavior. One Antigravity probe supplies both the direct
-  entry and the schema-v2 Antigravity (Claude) synthetic projection; no second credential request is
-  implied. Overlap, lock failure, safe status, and one-probe behavior are binary-tested.
+  provider and persistence waits, and never routes --json or historical queries through credential-aware
+  behavior. One Antigravity probe supplies both the direct entry and the schema-v2 Antigravity (Claude)
+  synthetic projection; no second credential request is implied. Overlap, lock failure, safe status, and
+  one-probe behavior are binary-tested.
   The Mac reset-observation pipeline uses successful agent status as the commit barrier for installed
   cycles: alert evaluation waits for a matching committed snapshot token and reread v2 snapshot, plus
   any matching sidecar. Failed, cancelled, and restoring cycles discard pending alerts and reread the
@@ -198,66 +200,41 @@ rationale: Only the explicit --refresh-snapshot command may use non-headless pro
   once without it; a late matching sidecar may add count without evaluating a refill again. Bounded
   waits expose non-sensitive progress, while status from older agents without the commit token decodes
   without authorizing an installed-cycle commit.
-  Because the supervised refresh feeds an unsupervised GUI publisher, the job additionally runs one bounded
-  publisher-liveness check per successful cycle via the opt-in `--publisher-watchdog` command. It relaunches
-  only an absent publisher, only by absolute bundle path, and only when a fresh snapshot sits behind lagging
-  publish evidence; a present-but-stale publisher and a relaunch loop are both reported rather than acted on.
-  The command is never reached except from the launchd wrapper, so no test, hermetic run, machine-safe path, or
-  interactive session can launch an application, and it is advisory only — it cannot fail the refresh. This is
-  interim until the publisher moves inside the supervised agent, after which launchd owns its liveness.
   The agent's fixed executables are bundle-relative by construction and by audit: the bundle
   verifier rejects an absolute `Program` or a non-bundle-relative `BundleProgram` in the agent's
   LaunchAgent plist, and rejects a missing nested helper, so a bundle that could only refresh on
-  the machine that built it cannot ship.
-  Cutover between the two modes is one-way and gated. `LegacyRuntimeMigrator` moves refresh from
-  the launchd job to the bundled agent only after every named consumer has produced a receipt
-  proving it reads the installed canonical snapshot and the legacy job is observed quiescent with
-  no running wrapper or producer process; on any failure it restores the legacy job to exactly the
-  state it found, including "installed but not loaded". It has no filesystem-removal dependency at
-  all, so no legacy plist, wrapper, or snapshot mirror is deletable on any path through it — a
-  stronger guarantee than a rule saying it must not. The gate is implemented and currently
-  refusing: no receipt exists yet (`router-consumer-migration`), and no cutover has been performed.
+  the machine that built it cannot ship. The old background job, standalone bridge installer,
+  secondary snapshot, and migrator are removed; the bundled agent is the sole refresh producer and
+  there is no rollback mode to restore.
 
 ### INV-9 — A cross-platform feature ships its producer and consumer as one compatibility unit
-area: ["app/GradusMac/**", "app/GradusiOS/**", "app/GradusKit/**", "app/project.yml", "app/test-gate.sh", "app/archive-upload-ios.sh", "app/release_candidate/**", "app/testflight-assign.py", "app/testflight-setup.py", "app/_asc_api.py", "RELEASE_CHECKLIST.md"]
+area: ["app/GradusMac/**", "app/GradusiOS/**", "app/GradusKit/**", "app/project.yml", "app/test-gate.sh", "app/_asc_api.py", "RELEASE_CHECKLIST.md"]
 gate_test: app/test-gate.sh
 threshold: 3
 rationale: GradusiOS is a consumer of the Mac publisher, not an independent data source. If an iOS
   feature reads a new field, record, behavior, or contract produced by GradusMac, the Mac producer
   must be built, launched, and verified in the matching CloudKit environment before the iOS artifact
-  is uploaded. A consumer-only TestFlight release can otherwise look healthy while rendering stale
+  is built and installed. A consumer-only build can otherwise look healthy while rendering stale
   records, missing required context, or silently dropping the new feature. The release checklist
   makes the dependency decision explicit, requires both sides to pass their gates, and records the
-  producer-publish evidence alongside the consumer upload evidence. The candidate ledger binds source, project,
-  artifact, version, producer, iOS, IPA, and walkthrough digests and permits only validated state transitions.
-  The v14 local checkpoint now includes the banked sidecar producer, Mac and iOS consumers, shared
-  refill/grant detection, independent local notification preferences, permission-recovery UI, and
-  fixture-backed snapshot/walkthrough evidence. Local phase checks and visual comparisons do not
-  substitute for the canonical full gate, signed-runtime Keychain access, an installed Mac-to-CloudKit-to-iOS
-  observation, physical-device notification delivery, or owner review of the exact release candidate;
-  those remain required before a cross-platform reset-alert release. Claude banked-credit arrival is
-  unavailable because no source observation is implemented.
-  Credential-free legacy-candidate compatibility is checked during readiness, before the
-  expensive local gate. A delivered-but-unassigned predecessor can be superseded only when its
-  candidate-local delivery receipt, chain-valid central uploaded transition, central allocation
-  proof, and legacy allocation identify the exact predecessor and a successor with a greater build
-  number and non-decreasing marketing version. Readiness and preparation consume one shared predicate;
-  the archive records the original state and delivery facts and never invents assignment.
-  Operation failures cross the central runner boundary only as schema-validated bounded diagnostics,
-  never raw child output.
-  Preparation and upload are separate operations; upload acceptance is not processing or assignment. Processing,
-  compliance, and internal-group assignment require a candidate-bound receipt with the exact build and redacted
-  predicates. The iOS archive guard rejects missing, mismatched, wrong-build, or stale machine-written evidence before allocating an iOS build number. A Mac-only local republish does
-  not require notarization; a Mac artifact distributed to users still follows the notarization gate.
+  producer-publish evidence alongside the consumer install evidence. The v14 local checkpoint
+  includes the banked sidecar producer, Mac and iOS consumers, shared refill/grant detection,
+  independent local notification preferences, permission-recovery UI, and fixture-backed
+  snapshot/walkthrough evidence. Local phase checks and visual comparisons do not substitute for the
+  canonical full gate, signed-runtime Keychain access, an installed Mac-to-CloudKit-to-iOS
+  observation, physical-device notification delivery, or owner review of the exact build; those
+  remain required before a cross-platform reset-alert release. Claude banked-credit arrival is
+  unavailable because no source observation is implemented. The release path is local installation:
+  the release upload and distribution tools are removed.
 
 ### INV-10 — Product versions are semantic and Apple build numbers are independent
-area: ["VERSIONING.md", "app/project.yml", "app/archive-upload-ios.sh", "CHANGELOG.md", "HISTORY.md"]
+area: ["VERSIONING.md", "app/project.yml", "CHANGELOG.md", "HISTORY.md"]
 gate_test: app/test-gate.sh
 threshold: 3
 rationale: MARKETING_VERSION is the user-facing MAJOR.MINOR.PATCH product version, while
-  CURRENT_PROJECT_VERSION/CFBundleVersion is Apple's monotonically increasing upload identifier.
-  One semantic version gets one user-facing changelog entry; superseded candidate builds belong in
-  local HISTORY.md. This prevents internal TestFlight retries from becoming misleading product
+  CURRENT_PROJECT_VERSION/CFBundleVersion is Apple's monotonically increasing build identifier.
+  One semantic version gets one user-facing changelog entry; superseded build attempts belong in
+  local HISTORY.md. This prevents internal build retries from becoming misleading product
   releases and prevents small fixes from appearing as large version jumps.
 
 ### INV-11 — New features and user-facing UI ship with automated regression coverage
@@ -269,16 +246,13 @@ rationale: Every new behavior has a test at the lowest layer that proves it; new
   producer/consumer behavior has tests on both sides. Tests must be wired into the runner and gate.
   Silent-zero execution is a discriminated failure: each counted gate leg must report at least its
   declared minimum number of tests, and a successful command with no recognized count is not proof.
-  The default `app/test-gate.sh` milestone gate runs explicit target-level
-  GradusiOSUITests legs with floors above a placeholder-only run, so a broad scheme
-  leg cannot mask a missing iOS UI target. Its headless pre-push mode omits exactly
-  the screen-seizing GradusMacUI, GradusiOS-iPad, and GradusiOSUI legs and reduces
-  the expected count accordingly without marking them complete; phone and pad
-  density image snapshots remain counted. The local GradusMac scheme and
-  `app/test-gate.sh` are the sole GradusMacUITests runner. The release gate
-  (`--release`) never runs those three legs: the adapter declares them as `ui` legs and
-  `app/verify-release-ui` (`--ui-verify`) runs them once per release, while the gate
-  collects every headless failure instead of stopping at the first.
+  The default `app/test-gate.sh` milestone gate runs all twelve counted legs, including explicit
+  target-level GradusiOSUITests legs on both iPhone and iPad with floors above a placeholder-only run,
+  so a broad scheme leg cannot mask a missing iOS UI target. Its headless pre-push mode omits exactly
+  the three screen-seizing legs (GradusMacUI, GradusiOS-iPad, and GradusiOSUI) and reduces the expected
+  count to nine counting legs without marking the omitted legs complete; phone and pad density image
+  snapshots remain counted. The local GradusMac scheme and `app/test-gate.sh` are the sole
+  GradusMacUITests runner. A gate run collects every headless failure instead of stopping at the first.
   Manual-only verification is an explicit exception for physical-device, Apple-account, push-delivery,
   or other automation boundaries and must be recorded with exact steps and a follow-up.
   Swift widget and cache test fixtures remove their temp dirs on both pass and failure exit paths.
@@ -297,17 +271,15 @@ rationale: GradusiOS is one artifact with one version, so a size class is a rend
   tablet, and the release notes asked testers to "confirm the iPhone layout is unchanged" — documenting
   the divergence as though it were a decision. Both destinations must be exercised by the gate:
   size-class-gated coverage that runs on only one destination is how this divergence stays invisible.
-  Freeze baseline 2026-08-10: the attended isolated-cache gate passed every
-  counted leg (GradusKit 64, pytest 564, GradusMac 97, GradusiOS unit 120,
-  iPhone UI 2, iPad UI 2). Harvest still reports `frozen: true` with three
-  INV-12 recurrence entries (threshold three). The 2026-08-07 resolution
-  remains unchanged; no closure or backdated resolution is recorded.
-  The current 15-leg local manifest keeps the widget and iPhone UI targets explicit and combines
-  the iPad UI target with its 12 canonical image snapshots; the iPad leg's individual floor
-  is therefore 21 (12 snapshot selectors + 9 UI workflows, distinct from the full 15-leg gate
-  floor that sums to 299). `test-gate-selfcheck.sh` rejects a snapshot-only iPad
-  result, either destination pointed at the other simulator, or a widget leg
-  with the wrong selector, duplicate embed, or absent target source.
+  The current 12-counting-leg local manifest keeps the widget and both UI destinations explicit:
+  GradusKit SwiftPM, pytest, GradusMac, GradusMacUI, GradusCredentialBridge, GradusRefreshAgent,
+  GradusiOS-iPhone (floor 363), GradusiOS-DensityPhone (floor 3), GradusiOS-DensityPad (floor 9),
+  GradusWidget (floor 20), GradusiOS-iPad UI (floor 17), and GradusiOSUI (floor 17). The full 12-leg
+  floor sums to 1730; headless omits the three screen-seizing legs, leaving nine counting legs with
+  floor 1692. The density snapshot selectors are partitioned across the phone leg (3) and pad leg (9)
+  of the 12 canonical selectors; the iPad leg runs the shared `GradusiOSUITests` target. `test-gate-selfcheck.sh`
+  rejects zero or below-floor results, a snapshot-only iPad result, either destination pointed at the
+  other simulator, or a widget leg with the wrong selector, duplicate embed, or absent target source.
 
 ### INV-13 — Mac, iPhone, and iPad preserve the same live provider state
 area: ["app/GradusKit/Sources/GradusKit/WarningPredicate.swift", "app/GradusKit/Sources/GradusKit/CloudKitMapping.swift", "app/Shared/ProviderRanking.swift", "app/GradusMac/ProviderEntry+Ranking.swift", "app/GradusMac/MenuProviderList.swift", "app/GradusiOS/DashboardView.swift", "app/GradusiOS/DashboardView+DenseGrid.swift", "app/GradusiOS/Components/ProviderDensityCard.swift", "app/GradusWidget/**", "app/GradusWidgetTests/**", "app/GradusMacTests/**", "app/GradusiOSTests/**", "app/test-gate.sh"]
