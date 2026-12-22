@@ -53,6 +53,10 @@ row `Label("Gauge", systemImage: "gauge")` at
 `MenuBarBucketPresenter` (`MenuBarBucketLabel.swift:98`, `:121`) and must survive
 the replacement.
 
+Menu bar exception (owner-approved 2026-12-22): at 18 pt the tick marks merge
+into the rim, so the menu bar uses `gauge-menu-bar-template`, the same dial
+without ticks. Settings keeps the approved dial.
+
 ### waiting-dot-rails
 
 Current symbol: the `"hourglass"` case for `.waitingForFirstPublish` at

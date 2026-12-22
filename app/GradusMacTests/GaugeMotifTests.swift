@@ -8,11 +8,13 @@ import Testing
 @Suite("Gauge motif tests")
 struct GaugeMotifTests {
     @Test func gaugeAssetLoadsAsUntintedTemplateImageAt18ptForMenuBar() throws {
-        let raw = try #require(
-            Bundle.main.image(forResource: NSImage.Name(MenuBarGaugeIcon.assetName)),
-            "Missing \(MenuBarGaugeIcon.assetName) in GradusMac asset catalog"
-        )
-        #expect(raw.isTemplate)
+        for name in [MenuBarGaugeIcon.assetName, MenuBarGaugeIcon.menuBarAssetName] {
+            let raw = try #require(
+                Bundle.main.image(forResource: NSImage.Name(name)),
+                "Missing \(name) in GradusMac asset catalog"
+            )
+            #expect(raw.isTemplate)
+        }
 
         let menuBarImage = try #require(MenuBarGaugeIcon.makeMenuBarNSImage())
         #expect(menuBarImage.isTemplate)

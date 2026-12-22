@@ -154,11 +154,14 @@ enum MenuBarBucketPresenter {
 /// preserving template rendering and scaling cleanly to 18 pt in the menu bar.
 @MainActor
 enum MenuBarGaugeIcon {
+    /// The full dial, for Settings.
     static let assetName = "gauge-classic-dial-20-template"
+    /// The same dial without tick marks, which merge into the rim at 18 pt.
+    static let menuBarAssetName = "gauge-menu-bar-template"
     static let menuBarHeight: CGFloat = 18
 
     static func makeMenuBarNSImage(bundle: Bundle = .main) -> NSImage? {
-        guard let source = bundle.image(forResource: NSImage.Name(assetName)),
+        guard let source = bundle.image(forResource: NSImage.Name(menuBarAssetName)),
               let copy = source.copy() as? NSImage
         else {
             return nil
@@ -172,7 +175,7 @@ enum MenuBarGaugeIcon {
         if let nsImage = makeMenuBarNSImage(bundle: bundle) {
             return Image(nsImage: nsImage).renderingMode(.template)
         }
-        return Image(assetName).renderingMode(.template)
+        return Image(menuBarAssetName).renderingMode(.template)
     }
 }
 
