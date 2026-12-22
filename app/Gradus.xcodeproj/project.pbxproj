@@ -28,6 +28,7 @@
 		16F7770E3B57F855CAED3BC3 /* emptyStateNotSignedIn.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 9EE69E71E9108183202A64A9 /* emptyStateNotSignedIn.1.png */; };
 		1872006B91CB3D52456F1901 /* exhaustedCompactCellsPhone.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 7718FF73075AC76A6B6E609E /* exhaustedCompactCellsPhone.1.png */; };
 		192212AA6F15B6A5AD692523 /* SettingsView+About.swift in Sources */ = {isa = PBXBuildFile; fileRef = CBF01E9CE24816F7A5CA6B8D /* SettingsView+About.swift */; };
+		19F982B35F3608EF99664C4F /* loadingThreeRailsSettledDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 374F82219075CC7F7B9B0C3B /* loadingThreeRailsSettledDark.1.png */; };
 		1AA9BBCD44700EDC81EC28F4 /* listRowToggleOffDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = F33CB6B4179DC3886881E21B /* listRowToggleOffDark.1.png */; };
 		1ADC47D3FE5DFF034ED74BB6 /* WindowRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E6FB520E5C2035AE7E6123F /* WindowRow.swift */; };
 		1AE4CC516278A62DAEE116DF /* settingsViewWarnsWhenSystemNotificationsAreDeniedDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = A0201CEA84A97BC6AF44F9C4 /* settingsViewWarnsWhenSystemNotificationsAreDeniedDark.1.png */; };
@@ -62,6 +63,7 @@
 		32A0C692666B068A5F160998 /* SettingsView+LocalDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9E31C8A0A7CA73A7804142 /* SettingsView+LocalDisplay.swift */; };
 		337C995580C073926A545027 /* MenuDensity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2078278DBAC2797D26F5DD9 /* MenuDensity.swift */; };
 		33ED4C7AD17824368D5A452B /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 6B270DAE848461522EEA974A /* Assets.xcassets */; };
+		3437DE45D06C91FCBCEE7AFD /* loadingThreeRailsFrame900msLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 7803B338F11E7E2AAA7B80D0 /* loadingThreeRailsFrame900msLight.1.png */; };
 		34442AD30A6B059B3FD71C93 /* GradusMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC2281A83BB223110F24191B /* GradusMacApp.swift */; };
 		34BA5DE8D0D9010C618BAA57 /* dashboardRefreshingDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = F93C58247BA97CEB65110579 /* dashboardRefreshingDark.1.png */; };
 		35D2E2FE5CDAED8ADB33C5C6 /* ProviderWindowLabelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9C0B004F460C3F9A27CFC461 /* ProviderWindowLabelTests.swift */; };
@@ -71,6 +73,7 @@
 		3CAFB60F009E4B1A7BC19B10 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 2D56B2090BDA7E7E5B4DFCFF /* Assets.xcassets */; };
 		3D7323535EAE8D0C754800F1 /* BridgeStructureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 05D161BFC0501A54651EE5E5 /* BridgeStructureTests.swift */; };
 		3DFAF5A2842AC9DB077F0CB2 /* com.zerodelta.gradus.refresh-agent.plist in CopyFiles */ = {isa = PBXBuildFile; fileRef = 70946A22625EC5335461F009 /* com.zerodelta.gradus.refresh-agent.plist */; };
+		3E66547986E94A80D47329CD /* waitingDotRailsSettledLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 8F6FBF9D98F6A65FFDA003F5 /* waitingDotRailsSettledLight.1.png */; };
 		3F6FCA712D71BC2CF7C30BF9 /* DevicePresenceCloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98B4FBEE1FE575C297ED2A0A /* DevicePresenceCloud.swift */; };
 		3FD482F2F16F07D43529CB82 /* WidgetFormatting.swift in Sources */ = {isa = PBXBuildFile; fileRef = 48CB518E3162CE4D9DA4C68B /* WidgetFormatting.swift */; };
 		4027FB108D2646B283AE36CE /* ProviderWindowSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31443C6878ED30E75DD4AEC /* ProviderWindowSelection.swift */; };
@@ -128,6 +131,7 @@
 		64649D8552FEB696551EE51C /* RefreshAgentBridgeOutcomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E55A2742E1EBD4597C12082 /* RefreshAgentBridgeOutcomeTests.swift */; };
 		6580085C9A15BA54B8C6F419 /* LegacyRuntimeMigrationTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A0DF80A072E2BAAF0E19BEF1 /* LegacyRuntimeMigrationTestSupport.swift */; };
 		6592DCBDCB6F0AB4EE700202 /* BackgroundSyncFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3025976AE78AFF0617B41921 /* BackgroundSyncFixtures.swift */; };
+		66C100BB2E1445AC4EE9901A /* waitingDotRailsFrame3600msDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = D7D5DE7538E52CCCE484061D /* waitingDotRailsFrame3600msDark.1.png */; };
 		67DC0C0CB7FD476AF6CF7C13 /* PublishCoordinator+ErrorNaming.swift in Sources */ = {isa = PBXBuildFile; fileRef = B92DC1CA01A6E9C1C75DFDA1 /* PublishCoordinator+ErrorNaming.swift */; };
 		69CE2DF6AA60AEE4E9303E75 /* BackgroundAgentBridgeOutcomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7919EE42F3B3433F57B1B6EC /* BackgroundAgentBridgeOutcomeTests.swift */; };
 		6AE499B6FF737409FF9600DD /* dashboardRendersDenseCardsCompactDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 9C35AB84812324E2B4527C1B /* dashboardRendersDenseCardsCompactDark.1.png */; };
@@ -153,6 +157,7 @@
 		7B7C8918DE6C8D87BABABCEB /* settingsViewNotificationsOffLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 023357791F1E7BBE45066A54 /* settingsViewNotificationsOffLight.1.png */; };
 		7C2319A8DA2FF92F11C22009 /* MotifTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE260124B66D07941983C2A5 /* MotifTests.swift */; };
 		7CCBE08EFA8238D7457DB45B /* macSettingsResetAlertsOnDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 6D8EB62D1217C9DA66224721 /* macSettingsResetAlertsOnDark.1.png */; };
+		7D8E1FC95F5811A3948D82B3 /* waitingDotRailsSettledDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = E7A205675AE9DE837961A6C0 /* waitingDotRailsSettledDark.1.png */; };
 		7F772E2FA6A54AEB8914620F /* BridgeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C65739F0A1AD5EF5B8322F3E /* BridgeTests.swift */; };
 		826A5ADD4C9DA941AB6C8295 /* GradusRefreshAgent in Embed Dependencies */ = {isa = PBXBuildFile; fileRef = 38EB67FAC53DBB9C5D698447 /* GradusRefreshAgent */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		836BBED46BFD814301C4A221 /* providerListViewRendersEveryRampLevelOnTheDarkPanel.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 6C34AE581013767B89C84A00 /* providerListViewRendersEveryRampLevelOnTheDarkPanel.1.png */; };
@@ -178,6 +183,7 @@
 		960FD3BCBA32A65D29A91F45 /* macSettingsResetAlertsRequestingDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 109C01DA009B3D835E59D3F8 /* macSettingsResetAlertsRequestingDark.1.png */; };
 		9713D65A62577992FE4E2EBC /* SnapshotTestSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 57B6B4894C8CFAA5893DE77B /* SnapshotTestSupport.swift */; };
 		9745F65EA2A8322DB7496F50 /* GradusKit in Frameworks */ = {isa = PBXBuildFile; productRef = 996C3CC219D04420EF230130 /* GradusKit */; };
+		975DBEFFEAA0324EAE7FE20C /* loadingThreeRailsSettledLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 945605B3A8CD0C52E2C42CC8 /* loadingThreeRailsSettledLight.1.png */; };
 		97C757878ABB48A5BEA39047 /* DensityExhaustedGridTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F200D5883F1DCE4DBB0B3055 /* DensityExhaustedGridTests.swift */; };
 		9953B531EDFA81B5F1EDB6E2 /* SettingsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBEAB51612B45DC6AE936D95 /* SettingsWindow.swift */; };
 		99947842940B00430B5C8ADF /* GradusWidgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9412C16431BA54883E06E8F /* GradusWidgetTests.swift */; };
@@ -216,6 +222,7 @@
 		B003A570998180DC45D0FA64 /* DensityCardSizePreferenceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 312240E6B6AD026C6718E157 /* DensityCardSizePreferenceTests.swift */; };
 		B149B332F5B5EB0351116057 /* libGradusCredentialBridgeCore.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 4D918094F979EC5D4E08B2F3 /* libGradusCredentialBridgeCore.a */; };
 		B152DC5CF5FF427F806A88E7 /* ProviderDensityCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8DE8B78A5E15EB69002606D /* ProviderDensityCard.swift */; };
+		B20E8CDC221AB864BFF5AF15 /* waitingDotRailsFrame1800msDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 1D0EC49480E80E81221C8018 /* waitingDotRailsFrame1800msDark.1.png */; };
 		B239137112D7EC193E2E8759 /* dashboardRefreshingLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 75846B687E92A8D1A5372266 /* dashboardRefreshingLight.1.png */; };
 		B2EC61C9A2D6331BD1E95F13 /* MenuProviderList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 80F4C794354A1E33E39E3540 /* MenuProviderList.swift */; };
 		B468E1734E8D93B29294EF8F /* AppDelegateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 587B01327B0DB72F6543A45B /* AppDelegateTests.swift */; };
@@ -228,6 +235,7 @@
 		BA20CF540AF52BD7E807B60F /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 48E0B2155A2C5FFEF4AC001A /* PrivacyInfo.xcprivacy */; };
 		BA867F4AFE57F85FA5579F20 /* SyncDeadline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49ED5D0CE7859495D6C25211 /* SyncDeadline.swift */; };
 		BB2F936207A8E2DBF74122EE /* MenuSignalPalette.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01E503CFACE6B4E2EBDA00A9 /* MenuSignalPalette.swift */; };
+		BBFB58C9DB319F721D28334C /* waitingDotRailsFrame3600msLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = BACEDCE81FB3CCF3218DD6C3 /* waitingDotRailsFrame3600msLight.1.png */; };
 		BC0EEAB37BF868ED6C6D1907 /* NotificationAuthorizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A243A4032EE2931153022DB /* NotificationAuthorizationTests.swift */; };
 		BC643296330DFFC4EBB27A1F /* BackgroundAgentManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18BC417687FB84DB7CB8AFB6 /* BackgroundAgentManager.swift */; };
 		BD4AEAFB82732A00898AF589 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = E9A89EB3708A9F91A6839FF7 /* Localizable.strings */; };
@@ -269,6 +277,7 @@
 		D1AD84E9A6485B978E7BE24B /* SignalColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CF375B5C2686010AAE0B6C2 /* SignalColor.swift */; };
 		D57E0F96C558D8EC91EAF2FD /* gradusMediumWidgetCurrentDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 0F960987512AA4C3C470DFF8 /* gradusMediumWidgetCurrentDark.1.png */; };
 		D5F71DBE82E97E97E94EA064 /* RefreshAgentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44C8277B1E34158B7FD864FD /* RefreshAgentTests.swift */; };
+		D62570C6065CBBD412D9815F /* loadingThreeRailsFrame900msDark.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 0C0CD00B0273591809E56305 /* loadingThreeRailsFrame900msDark.1.png */; };
 		D80910B4025560E98E4D6186 /* GradusMacTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4A9C81A1B6C687FEE2818CA /* GradusMacTests.swift */; };
 		D8F758A3FF68827DE102DBC8 /* densityLargePadPortraitLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = D5188810F818DACE3F2A1277 /* densityLargePadPortraitLight.1.png */; };
 		D917DE5C8FAE7B7B629A73F8 /* SyncRecoveryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30F69F896D61D58B60A7E49A /* SyncRecoveryTests.swift */; };
@@ -284,6 +293,7 @@
 		E09908407787BA0E81D44CC7 /* DashboardViewModelSyncFailureVisibilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D321757A9E1A52CCA278762 /* DashboardViewModelSyncFailureVisibilityTests.swift */; };
 		E102C0CAE62D102C482C20F1 /* settingsViewWarnsWhenSystemNotificationsAreDeniedLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 96383F9133483D59F3463CB5 /* settingsViewWarnsWhenSystemNotificationsAreDeniedLight.1.png */; };
 		E329D8605326325F5E698163 /* LegacyRuntimeMigrator.swift in Sources */ = {isa = PBXBuildFile; fileRef = F89D25F9C23A2D32CC2504A3 /* LegacyRuntimeMigrator.swift */; };
+		E32C05F7668E4DA528EDD7F4 /* waitingDotRailsFrame1800msLight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 9BD69A2B18996758464C7872 /* waitingDotRailsFrame1800msLight.1.png */; };
 		E33864435B6297F9CB6078D8 /* WidgetSnapshotPublisher.swift in Sources */ = {isa = PBXBuildFile; fileRef = AFA82E79F71C729ECB4F2411 /* WidgetSnapshotPublisher.swift */; };
 		E560341C32D2A92F64751B25 /* SnapshotTesting in Frameworks */ = {isa = PBXBuildFile; productRef = 5419FF71A59942EAD7308FD4 /* SnapshotTesting */; };
 		E5FA0C1CD1B2F514E329EC7C /* DensityMetricsAndLabelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1EF52385A537EB8469588E /* DensityMetricsAndLabelsTests.swift */; };
@@ -462,6 +472,7 @@
 		0B2C3E7C7520DAE18E7D4BE4 /* ListRowSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ListRowSnapshotTests.swift; sourceTree = "<group>"; };
 		0B434805837160BE6A13F8EA /* emptyStateSyncDisabled.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = emptyStateSyncDisabled.1.png; sourceTree = "<group>"; };
 		0B9E31C8A0A7CA73A7804142 /* SettingsView+LocalDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsView+LocalDisplay.swift"; sourceTree = "<group>"; };
+		0C0CD00B0273591809E56305 /* loadingThreeRailsFrame900msDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loadingThreeRailsFrame900msDark.1.png; sourceTree = "<group>"; };
 		0D1EF52385A537EB8469588E /* DensityMetricsAndLabelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DensityMetricsAndLabelsTests.swift; sourceTree = "<group>"; };
 		0D54987E6FF59B5938C44010 /* WalkthroughCaptureXCUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalkthroughCaptureXCUITests.swift; sourceTree = "<group>"; };
 		0DD19F4FAF07BAE6A8EF9BBD /* settingsViewResetAlertsRequestingLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = settingsViewResetAlertsRequestingLight.1.png; sourceTree = "<group>"; };
@@ -482,6 +493,7 @@
 		1CC55D88A35E02B0DF269FF1 /* SnapshotWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnapshotWatcher.swift; sourceTree = "<group>"; };
 		1CD81722D69BD704F45909E1 /* GradusiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GradusiOSApp.swift; sourceTree = "<group>"; };
 		1D03C02D0039EAAD74FC75E7 /* DensityColumnPackingTests+AutoResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DensityColumnPackingTests+AutoResolution.swift"; sourceTree = "<group>"; };
+		1D0EC49480E80E81221C8018 /* waitingDotRailsFrame1800msDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = waitingDotRailsFrame1800msDark.1.png; sourceTree = "<group>"; };
 		1DC14F91DD695C090FDFB7E0 /* SyncCrashGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncCrashGuard.swift; sourceTree = "<group>"; };
 		1DD6C73B46120268D4C85F5F /* MenuBarBucketTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarBucketTests.swift; sourceTree = "<group>"; };
 		1E43293520B5F8A2D1382371 /* GradusMacUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GradusMacUITests.swift; sourceTree = "<group>"; };
@@ -518,6 +530,7 @@
 		3295CA2BFE4A80B0FC930838 /* SyncDeadlineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncDeadlineTests.swift; sourceTree = "<group>"; };
 		3356F25C38F5AEAF81AE2AF1 /* DashboardSnapshotFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardSnapshotFixtures.swift; sourceTree = "<group>"; };
 		35A05EADD3FCB674E3A646B3 /* DashboardView+DenseGridExhausted.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DashboardView+DenseGridExhausted.swift"; sourceTree = "<group>"; };
+		374F82219075CC7F7B9B0C3B /* loadingThreeRailsSettledDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loadingThreeRailsSettledDark.1.png; sourceTree = "<group>"; };
 		37BF8208042ADC5386E996E8 /* DashboardSnapshotTests+EmptyStates.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DashboardSnapshotTests+EmptyStates.swift"; sourceTree = "<group>"; };
 		38C9DD76D0221BB594C6E404 /* ProviderDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderDetailView.swift; sourceTree = "<group>"; };
 		38EB67FAC53DBB9C5D698447 /* GradusRefreshAgent */ = {isa = PBXFileReference; includeInIndex = 0; path = GradusRefreshAgent; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -597,6 +610,7 @@
 		773E313969E9D2D0B3851CF3 /* DashboardViewModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardViewModel.swift; sourceTree = "<group>"; };
 		77D1969B78A609FE47CA6F9C /* IconButtonSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IconButtonSnapshotTests.swift; sourceTree = "<group>"; };
 		77E46C72D948DA077F191624 /* emptyStateWaitingForFirstPublish.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = emptyStateWaitingForFirstPublish.1.png; sourceTree = "<group>"; };
+		7803B338F11E7E2AAA7B80D0 /* loadingThreeRailsFrame900msLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loadingThreeRailsFrame900msLight.1.png; sourceTree = "<group>"; };
 		7919EE42F3B3433F57B1B6EC /* BackgroundAgentBridgeOutcomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundAgentBridgeOutcomeTests.swift; sourceTree = "<group>"; };
 		793AA7347504C322E1E8ACAE /* macSettingsResetAlertsRequestingLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = macSettingsResetAlertsRequestingLight.1.png; sourceTree = "<group>"; };
 		7A587EF37495C6CA507D80F5 /* DashboardViewModel+CardLayoutPreference.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DashboardViewModel+CardLayoutPreference.swift"; sourceTree = "<group>"; };
@@ -628,6 +642,7 @@
 		8DB5088B3E4B29318262D1D8 /* listRowToggleOnDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = listRowToggleOnDark.1.png; sourceTree = "<group>"; };
 		8E9BEDBBD2DF52E892BF85A6 /* MotifSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotifSnapshotTests.swift; sourceTree = "<group>"; };
 		8ED6766F6F7743891278FE15 /* GradusWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GradusWidget.entitlements; sourceTree = "<group>"; };
+		8F6FBF9D98F6A65FFDA003F5 /* waitingDotRailsSettledLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = waitingDotRailsSettledLight.1.png; sourceTree = "<group>"; };
 		8F78B2281A33F00201D8C80D /* GradusMacTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GradusMacTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9004F0EF8EEFF279EFC6DF4E /* GradusCredentialBridgeTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = GradusCredentialBridgeTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		90239FA0742DE7DA02568F0C /* BackgroundAgentState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundAgentState.swift; sourceTree = "<group>"; };
@@ -636,6 +651,7 @@
 		923414D2D269C120424B0909 /* WarningNotificationScheduler.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WarningNotificationScheduler.swift; sourceTree = "<group>"; };
 		933C353023EBD56F520FB33B /* GradusMacProduction.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = GradusMacProduction.entitlements; sourceTree = "<group>"; };
 		93FA3B5A1065DD371B063C93 /* PublishCoordinatorFailureDescriptionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublishCoordinatorFailureDescriptionTests.swift; sourceTree = "<group>"; };
+		945605B3A8CD0C52E2C42CC8 /* loadingThreeRailsSettledLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loadingThreeRailsSettledLight.1.png; sourceTree = "<group>"; };
 		945D4777AC3C4884A55C96BE /* CKZoneChangesFetcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CKZoneChangesFetcher.swift; sourceTree = "<group>"; };
 		96383F9133483D59F3463CB5 /* settingsViewWarnsWhenSystemNotificationsAreDeniedLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = settingsViewWarnsWhenSystemNotificationsAreDeniedLight.1.png; sourceTree = "<group>"; };
 		9665FE92F94D2664633B9A36 /* ExpectedPaceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExpectedPaceTests.swift; sourceTree = "<group>"; };
@@ -646,6 +662,7 @@
 		98F6CB296C90F289C788AF13 /* DevicePresenceCloudTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePresenceCloudTests.swift; sourceTree = "<group>"; };
 		9A91011E63FA74377F948CFB /* Info-Release.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = "Info-Release.plist"; sourceTree = "<group>"; };
 		9AE1DB6E70E85630E5A71883 /* WarningAlertMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WarningAlertMonitorTests.swift; sourceTree = "<group>"; };
+		9BD69A2B18996758464C7872 /* waitingDotRailsFrame1800msLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = waitingDotRailsFrame1800msLight.1.png; sourceTree = "<group>"; };
 		9BF44C34E2606F782B908ECD /* SettingsViewSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewSnapshotTests.swift; sourceTree = "<group>"; };
 		9C0B004F460C3F9A27CFC461 /* ProviderWindowLabelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderWindowLabelTests.swift; sourceTree = "<group>"; };
 		9C35AB84812324E2B4527C1B /* dashboardRendersDenseCardsCompactDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = dashboardRendersDenseCardsCompactDark.1.png; sourceTree = "<group>"; };
@@ -680,6 +697,7 @@
 		B70C321E9E10684B8B7ED693 /* gradusSmallWidgetCurrentLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = gradusSmallWidgetCurrentLight.1.png; sourceTree = "<group>"; };
 		B92DC1CA01A6E9C1C75DFDA1 /* PublishCoordinator+ErrorNaming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PublishCoordinator+ErrorNaming.swift"; sourceTree = "<group>"; };
 		BA7BFEFED9EBDDA3FD2BB51B /* WidgetSnapshotPublisherDiagnosticTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WidgetSnapshotPublisherDiagnosticTests.swift; sourceTree = "<group>"; };
+		BACEDCE81FB3CCF3218DD6C3 /* waitingDotRailsFrame3600msLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = waitingDotRailsFrame3600msLight.1.png; sourceTree = "<group>"; };
 		BDFD6CD431EE85AE136D96BF /* ProviderStatus+Ranking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProviderStatus+Ranking.swift"; sourceTree = "<group>"; };
 		BE1AFA6159459E3688BAC6E7 /* MenuContentSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuContentSnapshotTests.swift; sourceTree = "<group>"; };
 		BE67781EE04DF5E424DCED2E /* gradusMediumWidgetCurrentLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = gradusMediumWidgetCurrentLight.1.png; sourceTree = "<group>"; };
@@ -720,6 +738,7 @@
 		D4182B9199F084504D15A835 /* listRowToggleOffLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = listRowToggleOffLight.1.png; sourceTree = "<group>"; };
 		D5188810F818DACE3F2A1277 /* densityLargePadPortraitLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = densityLargePadPortraitLight.1.png; sourceTree = "<group>"; };
 		D6F8EAC96579D0F02407DB83 /* DevicePresenceSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DevicePresenceSettingsTests.swift; sourceTree = "<group>"; };
+		D7D5DE7538E52CCCE484061D /* waitingDotRailsFrame3600msDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = waitingDotRailsFrame3600msDark.1.png; sourceTree = "<group>"; };
 		D7DED0EBE9A35AD76A327674 /* ProviderRanking.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderRanking.swift; sourceTree = "<group>"; };
 		D817B7DF752A850327E5D492 /* settingsViewNotificationsOnLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = settingsViewNotificationsOnLight.1.png; sourceTree = "<group>"; };
 		D8DE8B78A5E15EB69002606D /* ProviderDensityCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProviderDensityCard.swift; sourceTree = "<group>"; };
@@ -732,6 +751,7 @@
 		E339C314887419AA2FF1B697 /* PublishCoordinator+RetiredProviders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PublishCoordinator+RetiredProviders.swift"; sourceTree = "<group>"; };
 		E4917825AA69205E648400EC /* densePadPortraitDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = densePadPortraitDark.1.png; sourceTree = "<group>"; };
 		E6BDE0A3257F0BCB9E72B0DD /* iconButtonSnapshotLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = iconButtonSnapshotLight.1.png; sourceTree = "<group>"; };
+		E7A205675AE9DE837961A6C0 /* waitingDotRailsSettledDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = waitingDotRailsSettledDark.1.png; sourceTree = "<group>"; };
 		E96E6293B7AE6B35228F5620 /* SettingsView+SampleMode.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsView+SampleMode.swift"; sourceTree = "<group>"; };
 		E98462A4E165668C09ABC36A /* SyncStatusLine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SyncStatusLine.swift; sourceTree = "<group>"; };
 		E9C45956EB90B261C6A0920A /* providerListViewRendersEmptyState.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = providerListViewRendersEmptyState.1.png; sourceTree = "<group>"; };
@@ -1329,6 +1349,23 @@
 			path = GradusCredentialBridgeCore;
 			sourceTree = "<group>";
 		};
+		CD9BB7A1188A980AA01191B3 /* MotifSnapshotTests */ = {
+			isa = PBXGroup;
+			children = (
+				0C0CD00B0273591809E56305 /* loadingThreeRailsFrame900msDark.1.png */,
+				7803B338F11E7E2AAA7B80D0 /* loadingThreeRailsFrame900msLight.1.png */,
+				374F82219075CC7F7B9B0C3B /* loadingThreeRailsSettledDark.1.png */,
+				945605B3A8CD0C52E2C42CC8 /* loadingThreeRailsSettledLight.1.png */,
+				1D0EC49480E80E81221C8018 /* waitingDotRailsFrame1800msDark.1.png */,
+				9BD69A2B18996758464C7872 /* waitingDotRailsFrame1800msLight.1.png */,
+				D7D5DE7538E52CCCE484061D /* waitingDotRailsFrame3600msDark.1.png */,
+				BACEDCE81FB3CCF3218DD6C3 /* waitingDotRailsFrame3600msLight.1.png */,
+				E7A205675AE9DE837961A6C0 /* waitingDotRailsSettledDark.1.png */,
+				8F6FBF9D98F6A65FFDA003F5 /* waitingDotRailsSettledLight.1.png */,
+			);
+			path = MotifSnapshotTests;
+			sourceTree = "<group>";
+		};
 		E3BDE78E4229C984C2503739 /* __Snapshots__ */ = {
 			isa = PBXGroup;
 			children = (
@@ -1337,6 +1374,7 @@
 				87CD4DCBE82DB0DB03E5713A /* IconButtonSnapshotTests */,
 				47A28528B957D59B481280B8 /* ListRowSnapshotTests */,
 				349755063F95A0A1EC772270 /* MobileNavBarSnapshotTests */,
+				CD9BB7A1188A980AA01191B3 /* MotifSnapshotTests */,
 				65A4125F76ABCA7F06543427 /* ProviderDetailViewSnapshotTests */,
 				35A985E50CAD4CCA496FF007 /* SettingsViewSnapshotTests */,
 			);
@@ -1875,6 +1913,10 @@
 				ACC7084CB45DD5937048DC67 /* listRowToggleOnLight.1.png in Resources */,
 				B6453646AE94FD5D508940A4 /* listRowValueDark.1.png in Resources */,
 				8D07620FBB9160DAD411F498 /* listRowValueLight.1.png in Resources */,
+				D62570C6065CBBD412D9815F /* loadingThreeRailsFrame900msDark.1.png in Resources */,
+				3437DE45D06C91FCBCEE7AFD /* loadingThreeRailsFrame900msLight.1.png in Resources */,
+				19F982B35F3608EF99664C4F /* loadingThreeRailsSettledDark.1.png in Resources */,
+				975DBEFFEAA0324EAE7FE20C /* loadingThreeRailsSettledLight.1.png in Resources */,
 				EC5364617B6548BE0C3FDED7 /* mobileNavBarTitleWithTrailingIconButtonDark.1.png in Resources */,
 				BD84D6ED86617F9336BDF28A /* mobileNavBarTitleWithTrailingIconButtonLight.1.png in Resources */,
 				905D3F74031ADBBF45C5E08A /* providerDetailRendersAllWindowsDark.1.png in Resources */,
@@ -1895,6 +1937,12 @@
 				E8DB96F56665CD05F9A5CFB0 /* settingsViewResetAlertsRequestingLight.1.png in Resources */,
 				1AE4CC516278A62DAEE116DF /* settingsViewWarnsWhenSystemNotificationsAreDeniedDark.1.png in Resources */,
 				E102C0CAE62D102C482C20F1 /* settingsViewWarnsWhenSystemNotificationsAreDeniedLight.1.png in Resources */,
+				B20E8CDC221AB864BFF5AF15 /* waitingDotRailsFrame1800msDark.1.png in Resources */,
+				E32C05F7668E4DA528EDD7F4 /* waitingDotRailsFrame1800msLight.1.png in Resources */,
+				66C100BB2E1445AC4EE9901A /* waitingDotRailsFrame3600msDark.1.png in Resources */,
+				BBFB58C9DB319F721D28334C /* waitingDotRailsFrame3600msLight.1.png in Resources */,
+				7D8E1FC95F5811A3948D82B3 /* waitingDotRailsSettledDark.1.png in Resources */,
+				3E66547986E94A80D47329CD /* waitingDotRailsSettledLight.1.png in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

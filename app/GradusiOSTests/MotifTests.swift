@@ -251,7 +251,7 @@ struct MotifTests {
         )
         #expect(!sampleDashboard.showsRefreshButton)
 
-        let emptyViewModel = makeViewModel(providers: [])
+        let emptyViewModel = makeViewModel(providers: [], test: "\(#function).empty")
 
         // `.checkingICloud`
         emptyViewModel.iCloudAvailability = .checkingICloud

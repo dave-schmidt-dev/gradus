@@ -80,13 +80,13 @@ COUNTING_LEG_REPORTERS=(
 # evidence can hide a zero-test result in the other.
 #
 # GradusiOS-iPhone's floor (index 6) is pinned to its exact integrated-gate
-# count (361) rather than a loose lower bound, so a test silently dropping out
+# count (357) rather than a loose lower bound, so a test silently dropping out
 # of selection fails the gate instead of hiding under slack. Raise it
 # deliberately when adding tests there -- and take the number from a real gate
 # run, not from the self-check's fixtures, which echo the declared floor back
 # and so always look like an exact match. The leg mixes Swift Testing and
 # XCTest in one target, so its reporter is `aggregate-xctest-swift` (sum of
-# both frameworks' max-seen counts, 335 + 26 here), not `xctest` (max across
+# both frameworks' max-seen counts, 331 + 26 here), not `xctest` (max across
 # patterns) -- the latter would let the smaller XCTest count silently ride
 # under the larger Swift Testing one without ever binding to the
 # reported/floor-checked total.
@@ -103,7 +103,7 @@ COUNTING_LEG_REPORTERS=(
 # `GradusMacUI` (index 3) is pinned exactly, like index 6: it is a fixed
 # scenario set (menu, required-iCloud, quit lifecycle), so losing one is a lost
 # behavior rather than ordinary churn.
-COUNTING_LEG_MINIMUMS=(127 1200 235 4 16 20 361 3 9 20 18 6 5 5 15 5 5 4 31 18)
+COUNTING_LEG_MINIMUMS=(127 1200 235 4 16 20 357 3 9 20 18 6 5 5 15 5 5 4 31 18)
 COUNTING_LEG_SOURCES=(
   "GradusKit"
   "../tests"

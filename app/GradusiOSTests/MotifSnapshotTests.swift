@@ -6,7 +6,8 @@ import UIKit
 
 /// Snapshot tests for the shared animated loading and waiting motif views at
 /// 64 pt: settled frames (light and dark, under Reduce Motion) plus
-/// deterministic frame checks through an injected date.
+/// deterministic frame checks through an injected date. The 0 ms frame equals the
+/// settled one, which `MotifTests` asserts, so it has no image of its own.
 ///
 /// Baselines are recorded only via `-D DASHBOARD_SNAPSHOT_RECORD`.
 @MainActor
@@ -60,21 +61,7 @@ struct MotifSnapshotTests {
         )
     }
 
-    // MARK: - Waiting frame checks (0, 1800, 3600 ms)
-
-    @Test func waitingDotRailsFrame0msLight() {
-        assertMotifSnapshot(
-            WaitingDotRailsView(date: Self.origin, origin: Self.origin),
-            style: .light
-        )
-    }
-
-    @Test func waitingDotRailsFrame0msDark() {
-        assertMotifSnapshot(
-            WaitingDotRailsView(date: Self.origin, origin: Self.origin),
-            style: .dark
-        )
-    }
+    // MARK: - Waiting frame checks (1800, 3600 ms)
 
     @Test func waitingDotRailsFrame1800msLight() {
         assertMotifSnapshot(
@@ -104,21 +91,7 @@ struct MotifSnapshotTests {
         )
     }
 
-    // MARK: - Loading frame checks (0, 900 ms)
-
-    @Test func loadingThreeRailsFrame0msLight() {
-        assertMotifSnapshot(
-            LoadingThreeRailsView(date: Self.origin, origin: Self.origin),
-            style: .light
-        )
-    }
-
-    @Test func loadingThreeRailsFrame0msDark() {
-        assertMotifSnapshot(
-            LoadingThreeRailsView(date: Self.origin, origin: Self.origin),
-            style: .dark
-        )
-    }
+    // MARK: - Loading frame checks (900 ms)
 
     @Test func loadingThreeRailsFrame900msLight() {
         assertMotifSnapshot(
