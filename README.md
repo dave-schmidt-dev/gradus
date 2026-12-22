@@ -50,14 +50,14 @@ Probes provider APIs directly using locally authenticated credentials — no PTY
 - Shows Copilot monthly remaining (`mo`), reset, and billing-cycle pace
 - Shows Vibe monthly remaining (`mo`), reset, and billing-cycle pace
 - Shows OpenCode Go 5h/1w/monthly remaining quota, reset times, and pace indicators
-- Shows errors inline on the provider's row, wrapping to an indented continuation line when narrow
-- Retains cached usage data during transient network errors with an indented `offline Xm` badge under the provider's rows; shows a `stale` message after 5 minutes of continuous failure
+- Shows errors inside the provider's card, wrapping when narrow
+- Retains cached usage data during transient network errors with an `offline Xm` badge inside the provider's card; shows a `stale` message after 5 minutes of continuous failure
 - Supports live keyboard shortcuts (`s` cycle provider sorting, `r` refresh now, `t` toggle the read-only History tab, `q` quit, and numbered sign-in fixes), shown in the footer
 - Numbered sign-in shortcuts open a normal iTerm shell so shell configuration is loaded and login errors remain visible.
 - The history tab reads only the credential-free v2 journal and plots one provider/window at a time with actual remaining capacity, the canonical pace guide, and bounded `[1-9]` provider, `[/]` window, and `[j/k]` point controls. It reports missing, empty, and corrupt history explicitly; `--once` remains the bars-only reader.
 - Supports `.gradus.json` (legacy `.ai_monitor.json` also read as a fallback) for provider selection and interval configuration
 - Marks warning providers with a red `!` after the name. macOS warning notifications come from the GradusMac menu-bar app, not the TUI: one per warning episode, persisted across relaunch and reboot, with a "Usage warnings" Settings toggle
-- Renders every provider in one aligned list (`name | window | percent | bar | reset | pace`) with columns shared across providers and a blank line between providers
+- Renders every provider in its own bordered card with columns shared across providers
 - Places exhausted providers last in the same columns (`0.0%`, empty bar, reset, `empty`) at every width
 - Canonicalizes reset displays to one local format across provider-specific strings
 - Exposes `--json` output for scripting and automation, including normalized reset display fields
@@ -147,12 +147,16 @@ Optional config file (`.gradus.json` in your current working directory; legacy `
 
 ## Output
 
-The TUI renders one aligned list for every provider: `name | window | percent | bar | reset | pace`.
-Columns are shared across providers and rows, with a blank line between providers. The bar
-consumes all spare columns and is dropped below 79 columns; below 48 columns the reset column
-is dropped too, while full pace wording stays intact. Generic providers keep their key/value
-lines, errors stay inline on the provider's row, and credits and cached/offline/retrying
-badges sit on indented lines under the provider's rows.
+The TUI draws one bordered card per provider with the name in the border and shared columns
+inside: `window | percent | bar | reset | pace`. The bar consumes all spare columns and is
+dropped below 69 columns; below 44 columns the reset column is dropped too, while full pace
+wording stays intact. In a short window the cards first share edges, then become a plain list,
+and a yellow line names any provider that still does not fit. Border colour follows state: the
+provider's accent, yellow for cached data, red for errors and exhausted providers. Generic
+providers keep their key/value lines, and errors, credits and cached/offline/retrying badges
+sit inside the card.
+
+The header shows how old the displayed data is, or `refresh failed` after a failed `r`.
 
 Percentages **truncate, never round**, and every surface — TUI, Mac, iOS, iPad —
 uses the same rule. Truncation is the correct direction for a remaining budget:
@@ -418,9 +422,9 @@ The compact JSON result reports `history_status`, the nearest prior observation,
 
 - Antigravity probing reads `agy`'s OAuth token from the Keychain item first and, when that item is absent or expired, read-only from `~/.gemini/antigravity-cli/antigravity-oauth-token` (a regular file owned by the user with no group or other mode bits; ACLs are not inspected), then POSTs an empty body to `retrieveUserQuotaSummary` (the endpoint rejects a non-empty body with HTTP 400 and the default `Python-urllib` User-Agent with HTTP 403; the provider sets an explicit User-Agent). A fresh token from either store is used as is. Only when neither store holds a fresh token does it nudge `agy` to refresh its own token via `agy models`, then re-read both stores; only if that fails does it surface the "run `agy`" re-authenticate message. A missing token shows "run `agy` to sign in" and runs no nudge. The monitor never uses or transmits `agy`'s client secret or refresh token, and keeps only the access token and its expiry from the token file — `agy` refreshes its own token via its own OAuth client — so the read-only-toward-`agy`'s-stored-credentials guarantee holds. The probe targets the production `cloudcode-pa.googleapis.com` host, not the `daily-cloudcode-pa.googleapis.com` host, because the daily host answers the same request with only the third-party `3p-*` pool and would leave the Gemini group unreported.
 - Claude's interactive provider reads Claude Code's `claudeAiOauth.accessToken` from the macOS Keychain item `Claude Code-credentials` without persisting or logging credential material, then calls Anthropic's structured `/api/oauth/usage` endpoint. The credential-aware producer may make one bounded direct `claude -p` refresh call (see the setup notes above) only for a stale access token with verified future refresh expiry; it accepts only Claude Code's exact `OK` result envelope and a subsequent fresh Keychain expiry. Busy, failed, timed-out, or unchanged recovery retains `Claude Code credential is stale; showing cached values`; no consumer path launches Claude Code and this is not automatic login. It maps `five_hour`, `seven_day`, and `seven_day_opus` utilization and reset fields into remaining-capacity windows. It also reads the Fable weekly allowance from the `limits` entry with `kind: "weekly_scoped"` and `scope.model.display_name` "Fable" (`percent` is percent used) into `fable_percent_left`/`fable_reset`; the dashboard shows it as a `Fab` row only when reported, and it is display-only: not a router window, so an exhausted Fable allowance never vetoes or depletes Claude. Headless paths report `auth required: no cached credentials`; an expired refresh grant reports `Claude Code session expired: run \`claude auth login\``. Unknown refresh expiry produces `Claude Code refresh metadata unavailable; provider not queried`, and no valid prior produces `Claude Code usage unavailable; no cached values`. Neither no-values state carries an observation. Each outcome remains `ok: false`, so routers fail closed.
-- The live TUI watches the canonical snapshot during its countdown; it does not probe automatically. Rows append valid supplemental provider credits without turning them into quota windows or alert inputs.
+- The live TUI checks the canonical snapshot every second; it does not probe automatically. Rows append valid supplemental provider credits without turning them into quota windows or alert inputs.
 - Live rendering uses the `rich` library's `Live` display with alt-screen mode, eliminating scrollback buffer growth.
-- In live mode, press `q` to quit, `r` to trigger an immediate refresh, `s` to cycle Most urgent, Reset soonest, and Name A-Z, `t` to toggle the read-only History tab, or a numbered key to run a sign-in fix. The sort choice is local to this TUI and persists in `.state/tui-settings.json`.
+- In live mode, press `q` to quit, `r` to trigger an immediate refresh, `s` to cycle Most urgent, Reset soonest, and Name A-Z, `t` to toggle the read-only History tab, or a numbered key to run a sign-in fix. The sort choice is local to this TUI and persists in `.state/tui-settings.json`, along with the last History window and zoom.
 - The macOS credential bridge reads Safari's binary cookie store only for Vibe. OpenCode Go reads its API key from a fixed macOS Keychain item. Claude usage is not part of this bridge: it uses Claude Code's Keychain OAuth token directly.
 - **Credential storage.** `GradusCredentialBridge.app` writes only Vibe's Safari-derived `.cache/vibe_cookies.json` at mode `0600` in a `0700` directory via an atomic temporary-file rename; the Vibe provider only reads and opportunistically tightens it. Claude and OpenCode Go credentials remain in fixed macOS Keychain items and are never persisted by Gradus. The Codex `~/.codex/auth.json` continues to use the Python private-write helper. Note that `0600` protects against *other local users*; it does **not** stop iCloud replication. The cache lives under `~/Documents/Projects/gradus/.cache/`; if you ever enable **Desktop & Documents** iCloud sync, exclude this project (or its `.cache/`) from sync so the Vibe session is not copied to Apple's cloud. (Desktop & Documents sync is off by default.)
 - A normalized window warns when the usage-signal ramp classifies it **orange or red** — the same rule that colors the row, not a parallel one. In practice that means depleted, or a finite pace delta below `-0.10`, or (for a window whose payload carries no reset timestamp, so no pace can be computed) below 40% remaining. Every window spec defines a pace source, so the third case is a degraded-data path rather than a normal one. Red `!` markers, the Mac menu-bar app's once-per-episode warning notifications, the Mac menu's "N low" count, the iPhone's warning tier and the CloudKit push subscription all read this one predicate, aggregated the same way: a provider warns when **any** of its windows does. iOS warning notifications identify the provider and triggering window, then state the remaining percentage and configured local threshold; the generic provider-warning fallback does not invent a threshold when no valid warning window supplies one. Antigravity's conditional C+G rows (`cg5`, `cg1w`) participate in this membership.

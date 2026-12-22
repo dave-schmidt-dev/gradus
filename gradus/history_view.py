@@ -276,7 +276,7 @@ def build_history_loading_screen(
 ) -> Group:
     """Build the first-load screen while the history journal is read off-thread."""
     right = f"refreshing {refresh_elapsed:.1f}s" if refresh_elapsed is not None else "loading"
-    keys = [("t", "back to Now" if width >= 50 else "Now"), ("q", "quit")]
+    keys = [("t", "Now"), ("q", "quit")]
     msg = _clip(f"Loading history… {elapsed_seconds:.1f}s", width)
     lines = [build_header("History", width, right), Text(""), _text(msg, "text.cyan")]
     return Group(*[*lines, Text(""), build_footer(keys, width=width)][: max(1, height)])
@@ -291,11 +291,14 @@ def build_history_view(
     width: int = 100,
     height: int = 30,
     refresh_elapsed: float | None = None,
+    refresh_failed: bool = False,
 ) -> Group:
     """Render the History tab with shared-axis sparklines and selected-row chart."""
     latest = max((pts[-1].timestamp for pts in series.values() if pts), default=None)
     end = _local(latest or updated_at)
     right = f"updated {end.strftime('%H:%M')}"
+    if refresh_failed:
+        right = "refresh failed"
     if refresh_elapsed is not None:
         right = f"refreshing {refresh_elapsed:.1f}s"
     if not series:
@@ -308,7 +311,7 @@ def build_history_view(
             detail = "Each refresh adds a point. The first chart appears after two refreshes."
             lines.append(_text(_clip("No history yet", width), _bold("text.ink")))
             lines.extend(_text(p, "text.muted") for p in textwrap.wrap(detail, width=ww))
-        keys = [("r", "refresh"), ("t", "back to Now" if width >= 50 else "Now"), ("q", "quit")]
+        keys = [("r", "refresh"), ("t", "Now"), ("q", "quit")]
         if len(lines) + 2 <= height:
             lines.append(Text(""))
         return Group(*[*lines, build_footer(keys, width=width)][: max(1, height)])
@@ -338,9 +341,10 @@ def build_history_view(
     if len(rng) > plot_w:
         rng = _clip(zoom if len(zoom) <= plot_w else short, plot_w)
     extra = f"{'low':>6}{'at 0%':>9}" if show_extra else ""
-    lines.append(_text(f"{'':<{_LEFT}}{rng:<{plot_w}}{'now':>6}{extra}", "text.muted"))
-
     first = max(0, min(keys.index(sel_key) - vis_rows // 2, len(keys) - vis_rows))
+    position = f"{first + 1}-{first + vis_rows} of {len(keys)}" if vis_rows < len(keys) else ""
+    lines.append(_text(f"{position:<{_LEFT}}{rng:<{plot_w}}{'now':>6}{extra}", "text.muted"))
+
     vis_keys = keys[first : first + vis_rows] if vis_rows < len(keys) else keys
     in_range = {k: [p for p in series[k] if p.timestamp >= start] for k in vis_keys}
     in_range.setdefault(sel_key, [p for p in series[sel_key] if p.timestamp >= start])
@@ -395,7 +399,7 @@ def build_history_view(
         cur_t = _local(cur_pt.timestamp) if cur_pt else _col_to_time(cur, start, end, plot_w)
 
     refills = find_refills(sel_pts)
-    head = "Now" if live else cur_t.strftime("%a %b %-d %H:%M")
+    head = "Latest" if live else cur_t.strftime("%a %b %-d %H:%M")
     side: list[tuple[str, str | Style]] = [(head, _bold("text.ink"))]
     if cur_pt is None:
         side.append(("No data", "text.muted"))
@@ -480,7 +484,7 @@ def build_history_view(
     lines.append(mk)
 
     if not show_side:
-        under = _text("Now" if live else cur_t.strftime("%a %-d %H:%M"), _bold("text.ink"))
+        under = _text("Latest" if live else cur_t.strftime("%a %-d %H:%M"), _bold("text.ink"))
         for txt, st in side[1:]:
             if txt and "is on pace" not in txt and "unused" not in txt and txt != "No refills":
                 part = txt.split(" refill")[0] if txt.startswith("↻ ") else txt
@@ -491,9 +495,11 @@ def build_history_view(
     if spare >= 2:
         lines.append(Text(""))
     z_lab = f"zoom: {zoom}"
-    if width >= 90:
-        nav = [("↑↓", "window"), ("←→", "time"), ("z", z_lab), ("n", "now")]
-        fkeys = [*nav, ("r", "refresh"), ("t", "back to Now"), ("q", "quit")]
+    if width >= 72:
+        nav = [("↑↓", "window"), ("←→", "time"), ("z", z_lab)]
+        if not live:
+            nav.append(("n", "latest"))
+        fkeys = [*nav, ("r", "refresh"), ("t", "Now"), ("q", "quit")]
     elif width >= 56:
         fkeys = [("↑↓", "window"), ("←→", "time"), ("z", z_lab), ("t", "Now"), ("q", "quit")]
     elif width >= 42:

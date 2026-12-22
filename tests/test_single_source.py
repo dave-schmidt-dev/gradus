@@ -18,6 +18,7 @@ from gradus.__main__ import (
     _save_tui_sort_option,
     main,
 )
+from gradus.history_view import HistoryState
 from gradus.providers import ProviderSnapshot
 from gradus.snapshot import (
     CLAUDE_EMPTY_RESPONSE_RETENTION_SECONDS,
@@ -155,6 +156,19 @@ def test_tui_sort_preference_cycles_and_persists(tmp_path, monkeypatch) -> None:
     _save_tui_sort_option("urgent")
     assert _load_tui_sort_option() == "urgent"
     assert settings.stat().st_mode & 0o777 == 0o600
+
+
+def test_history_view_settings_share_the_file_and_reject_bad_values(tmp_path, monkeypatch) -> None:
+    settings = tmp_path / "tui-settings.json"
+    monkeypatch.setattr(main_module, "_TUI_SETTINGS_PATH", settings)
+    _save_tui_sort_option("urgent")
+    saved = HistoryState(selected=("Claude", "1w"), zoom="3 days")
+    main_module._save_history_state(saved)
+    assert main_module._load_history_state() == saved
+    assert _load_tui_sort_option() == "urgent"
+
+    settings.write_text('{"history_zoom": 5, "history_window": ["Claude"]}', encoding="utf-8")
+    assert main_module._load_history_state() == HistoryState()
 
 
 def test_tui_sort_modes_match_app_choices() -> None:

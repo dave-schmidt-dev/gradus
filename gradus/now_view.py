@@ -1,4 +1,4 @@
-"""Aligned single-list Now dashboard rendering."""
+"""Now dashboard rendering: bordered provider cards sharing one set of columns."""
 
 from __future__ import annotations
 
@@ -21,11 +21,9 @@ _PERCENT_WIDTH = 6
 _PACE_WIDTH = 13
 _RESET_WIDTH = 14
 _RESET_GAP = 2
-_BAR_MIN_WIDTH = 79
-_RESET_MIN_WIDTH = 48
-_FIXED_BAR_COLUMNS = (
-    _NAME_WIDTH + _LABEL_WIDTH + _PERCENT_WIDTH + _RESET_GAP + _RESET_WIDTH + _PACE_WIDTH
-)
+_BAR_MIN_WIDTH = 24
+_RESET_MIN_WIDTH = 13
+_CARD_CHROME = 4
 _BAR_CONSOLE = Console(theme=ui.THEME, width=300)
 
 
@@ -42,6 +40,7 @@ class _Section:
     credits: tuple[str, str] | None
     badges: tuple[tuple[str, str], ...]
     error: tuple[str, str] | None
+    border: str
 
 
 def _resolve_style(style: str | Style | None) -> Style:
@@ -141,7 +140,7 @@ def _error_message(snapshot: ProviderSnapshot, auth_fix_key: str | None) -> tupl
         return snapshot.error, "text.yellow"
     if auth_fix_key is not None:
         return f"auth error — press [{auth_fix_key}] to fix", "text.red"
-    message = ui._truncate(snapshot.error or "unknown error", 60)
+    message = ui._truncate(snapshot.error or "unknown error", 200)
     return f"error: {message}", "text.red"
 
 
@@ -201,9 +200,14 @@ def _prepare_sections(
         if not snapshot.ok:
             auth_fix_key = fix_key_by_name.get(name) or fix_key_by_name.get(snapshot.name)
             error = _error_message(snapshot, auth_fix_key)
-            sections.append(_Section(name, warning, False, (), None, (), error))
+            sections.append(_Section(name, warning, False, (), None, (), error, error[1]))
             continue
         collector, generic = _collect_rows(snapshot, now)
+        border = ui.ACCENT_STYLES.get(name, "accent.gemini")
+        if ui._provider_is_empty(snapshot, now):
+            border = "text.red"
+        elif snapshot.cached_since:
+            border = "text.yellow"
         credit = ui._provider_credit_entry(name, snapshot.data)
         sections.append(
             _Section(
@@ -214,6 +218,7 @@ def _prepare_sections(
                 credits=credit,
                 badges=_badges(snapshot, name, now),
                 error=None,
+                border=border,
             )
         )
     return sections
@@ -229,25 +234,51 @@ def _append_bar(line: Text, bar: RenderableType, width: int) -> None:
             line.append(segment.text, style=segment.style)
 
 
-def _column_layout(width: int) -> tuple[int, int, int, bool, bool]:
-    """Return name width, bar width, reset width, and inclusion flags for width."""
-    include_bar = width >= _BAR_MIN_WIDTH
-    include_reset = width >= _RESET_MIN_WIDTH
-    if not include_reset:
-        name_width = min(_NAME_WIDTH, max(0, width - (_LABEL_WIDTH + _PERCENT_WIDTH + _PACE_WIDTH)))
-        return name_width, 0, 0, include_bar, False
-    bar_width = width - _FIXED_BAR_COLUMNS if include_bar else 0
-    reset_width = (
-        _RESET_WIDTH
-        if include_bar
-        else min(
-            _RESET_WIDTH,
-            max(
-                0, width - (_NAME_WIDTH + _LABEL_WIDTH + _PERCENT_WIDTH + _PACE_WIDTH + _RESET_GAP)
-            ),
-        )
-    )
-    return _NAME_WIDTH, bar_width, reset_width, include_bar, True
+def _column_layout(width: int, named: bool) -> tuple[int, int, int, bool, bool]:
+    """Return name, bar, and reset widths plus inclusion flags for the optional columns."""
+    required = _LABEL_WIDTH + _PERCENT_WIDTH + _PACE_WIDTH
+    name_width = min(_NAME_WIDTH, max(0, width - required)) if named else 0
+    spare = width - name_width - required - _RESET_GAP
+    if spare < _RESET_MIN_WIDTH:
+        return name_width, 0, 0, False, False
+    reset_width = min(_RESET_WIDTH, spare)
+    bar_width = spare - reset_width
+    if bar_width < _BAR_MIN_WIDTH:
+        return name_width, 0, reset_width, False, True
+    return name_width, bar_width, reset_width, True, True
+
+
+def _card_edge(section: _Section, width: int, left: str, right: str) -> Text:
+    """Render a card's titled top edge."""
+    border = _resolve_style(section.border)
+    accent = ui.ACCENT_STYLES.get(section.name, "accent.gemini")
+    name = _clip(section.name, max(1, width - 8))
+    line = Text(no_wrap=True)
+    line.append(f"{left}─ ", style=border)
+    _append_name(line, name, section.warning, len(name) + 2 * section.warning, accent)
+    line.append(" ")
+    line.append("─" * max(0, width - len(line.plain) - 1) + right, style=border)
+    return line
+
+
+def _render_cards(sections: list[_Section], width: int, *, joined: bool) -> list[Text]:
+    """Render bordered provider cards; ``joined`` cards share the edge between them."""
+    inner = width - _CARD_CHROME
+    lines: list[Text] = []
+    for index, section in enumerate(sections):
+        border = _resolve_style(section.border)
+        left, right = ("├", "┤") if joined and index > 0 else ("╭", "╮")
+        lines.append(_card_edge(section, width, left, right))
+        for row in _render_section(section, inner, named=False):
+            line = Text(no_wrap=True)
+            line.append("│ ", style=border)
+            line.append_text(row)
+            line.append(" " * max(0, inner - len(row.plain)))
+            line.append(" │", style=border)
+            lines.append(line)
+        if not joined or index == len(sections) - 1:
+            lines.append(Text(f"╰{'─' * (width - 2)}╯", style=border, no_wrap=True))
+    return lines
 
 
 def _render_generic(section: _Section, width: int, name_width: int) -> list[Text]:
@@ -269,9 +300,9 @@ def _render_generic(section: _Section, width: int, name_width: int) -> list[Text
     return lines
 
 
-def _render_section(section: _Section, width: int) -> list[Text]:
-    """Render one provider's rows and indented metadata at width."""
-    name_width, bar_width, reset_width, include_bar, include_reset = _column_layout(width)
+def _render_section(section: _Section, width: int, *, named: bool = True) -> list[Text]:
+    """Render one provider's rows; ``named`` adds the name column used without a card title."""
+    name_width, bar_width, reset_width, include_bar, include_reset = _column_layout(width, named)
     if section.error is not None:
         error_text, error_style = section.error
         accent = ui.ACCENT_STYLES.get(section.name, "accent.gemini")
@@ -340,7 +371,7 @@ def _render_section(section: _Section, width: int) -> list[Text]:
         line = Text(no_wrap=True)
         line.append(" " * name_width)
         line.append(label, style=_resolve_style("text.muted"))
-        line.append("  ")
+        line.append(" ")
         line.append(value, style=_resolve_style("text.ink"))
         if len(line.plain) > width:
             line.truncate(width)
@@ -355,20 +386,33 @@ def _render_section(section: _Section, width: int) -> list[Text]:
     return lines
 
 
+def _age_text(age_seconds: int) -> str:
+    """Return how long ago the displayed snapshot was written."""
+    if age_seconds < 60:
+        return "just now"
+    if age_seconds < 3600:
+        return f"{age_seconds // 60}m ago"
+    if age_seconds < 86400:
+        return f"{age_seconds // 3600}h ago"
+    return f"{age_seconds // 86400}d ago"
+
+
 def _right_header_text(
     updated_at: datetime,
-    next_refresh_seconds: int,
+    age_seconds: int,
     *,
     updating: bool,
     update_elapsed: float,
+    refresh_failed: bool,
     width: int,
 ) -> str:
-    """Return the right-aligned header status for the current countdown state."""
+    """Return the right-aligned header status: refresh progress, or the data's age."""
     if updating:
         return f"refreshing {update_elapsed:0.1f}s"
-    if width >= 70:
-        return f"updated {updated_at:%H:%M} · refresh in {next_refresh_seconds}s"
-    return f"{updated_at:%H:%M} · {next_refresh_seconds}s"
+    age = f"{updated_at:%H:%M} · {_age_text(age_seconds)}"
+    if refresh_failed:
+        return f"refresh failed · {age}" if width >= 60 else "refresh failed"
+    return f"updated {age}" if width >= 70 else age
 
 
 def _footer_keys(
@@ -395,32 +439,50 @@ class _NowDashboard:
         self,
         snapshots: list[ProviderSnapshot],
         updated_at: datetime,
-        next_refresh_seconds: int,
+        age_seconds: int,
         *,
         updating: bool,
         update_elapsed: float,
+        refresh_failed: bool,
         fix_actions: dict[str, tuple[str, str, str]] | None,
         sort_option: str,
     ) -> None:
         self.snapshots = snapshots
         self.updated_at = updated_at
-        self.next_refresh_seconds = next_refresh_seconds
+        self.age_seconds = age_seconds
         self.updating = updating
         self.update_elapsed = update_elapsed
+        self.refresh_failed = refresh_failed
         self.fix_actions = fix_actions
         self.sort_option = sort_option
         self.sections = _prepare_sections(snapshots, updated_at, sort_option, fix_actions)
 
-    def _body_lines(self, width: int, *, gap: bool) -> list[Text]:
-        """Render all provider sections at width, optionally separating providers."""
+    def _fit_lines(self, width: int, height: int | None) -> tuple[list[Text], bool]:
+        """Return the roomiest body that fits, and whether blank lines surround it.
+
+        Cards collapse to shared edges, then lose the surrounding blank lines, then
+        become a borderless list. Only then are rows cut, and the cut is announced.
+        """
         if not self.sections:
-            return [Text("No providers configured.", style="text.muted")]
-        lines: list[Text] = []
-        for index, section in enumerate(self.sections):
-            if gap and index > 0:
-                lines.append(Text(""))
-            lines.extend(_render_section(section, width))
-        return lines
+            return [Text("No providers configured.", style="text.muted")], True
+        if width >= _LABEL_WIDTH + _PERCENT_WIDTH + _PACE_WIDTH + _CARD_CHROME:
+            for joined, spaced in ((False, True), (True, True), (True, False)):
+                lines = _render_cards(self.sections, width, joined=joined)
+                if height is None or len(lines) + (4 if spaced else 2) <= height:
+                    return lines, spaced
+        blocks = [_render_section(section, width) for section in self.sections]
+        lines = [line for block in blocks for line in block]
+        if height is None or len(lines) + 2 <= height:
+            return lines, height is None
+        keep = max(0, height - 3)
+        shown = lines[:keep]
+        used, hidden = 0, []
+        for section, block in zip(self.sections, blocks):
+            used += len(block)
+            if used > keep:
+                hidden.append(section.name)
+        notice = _clip(f"Window too short for: {', '.join(hidden)}", width)
+        return [*shown, Text(notice, style="text.yellow", no_wrap=True)], False
 
     def __rich_console__(self, console: Console, options: ConsoleOptions) -> RenderResult:
         width = max(1, options.max_width)
@@ -429,34 +491,31 @@ class _NowDashboard:
             width,
             _right_header_text(
                 self.updated_at,
-                self.next_refresh_seconds,
+                self.age_seconds,
                 updating=self.updating,
                 update_elapsed=self.update_elapsed,
+                refresh_failed=self.refresh_failed,
                 width=width,
             ),
         )
         footer = build_footer(_footer_keys(self.sort_option, self.fix_actions, width), width=width)
-        body = self._body_lines(width, gap=True)
-        final: list[RenderableType] = [header, Text(""), *body, Text(""), footer]
         height = options.height
+        body, spaced = self._fit_lines(width, height)
+        gap = [Text("")] if spaced else []
+        final: list[RenderableType] = [header, *gap, *body, *gap, footer]
         if height is not None and len(final) > height:
-            body = self._body_lines(width, gap=False)
-            final = [header, Text(""), *body, Text(""), footer]
-            if len(final) > height:
-                keep = max(0, height - 4)
-                final = [header, Text(""), *body[:keep], Text(""), footer]
-            if len(final) > height:
-                final = final[: max(0, height)]
+            final = final[: max(0, height)]
         yield from console.render(Group(*final), options)
 
 
 def build_dashboard(
     snapshots: list[ProviderSnapshot],
     updated_at: datetime,
-    next_refresh_seconds: int,
+    age_seconds: int,
     *,
     updating: bool = False,
     update_elapsed: float = 0.0,
+    refresh_failed: bool = False,
     fix_actions: dict[str, tuple[str, str, str]] | None = None,
     sort_option: str = "input",
 ) -> _NowDashboard:
@@ -464,9 +523,10 @@ def build_dashboard(
     return _NowDashboard(
         ui.merge_mistral_snapshots(snapshots),
         updated_at,
-        next_refresh_seconds,
+        age_seconds,
         updating=updating,
         update_elapsed=update_elapsed,
+        refresh_failed=refresh_failed,
         fix_actions=fix_actions,
         sort_option=sort_option,
     )

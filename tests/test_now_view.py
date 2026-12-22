@@ -108,12 +108,27 @@ class NowListLayoutTests(unittest.TestCase):
             if match
         }
         self.assertEqual(len(reset_starts), 1)
-        self.assertTrue(
-            all(line[:14].strip() == "" or line.startswith(("Codex", "Claude")) for line in lines)
+        self.assertTrue(all(line.startswith("│ ") and line.endswith(" │") for line in lines))
+
+    def test_each_provider_has_its_own_titled_border(self) -> None:
+        lines = _capture(build_dashboard([_codex(), _claude()], NOW, 0), width=100).splitlines()
+        self.assertEqual(sum(line.startswith("╭─ ") for line in lines), 2)
+        self.assertEqual(sum(line.startswith("╰─") for line in lines), 2)
+        self.assertEqual(sum("Codex" in line for line in lines), 1)
+
+    def test_border_colour_follows_provider_state(self) -> None:
+        cached = ProviderSnapshot(
+            name="Codex", ok=True, source="cli", data=_codex().data, cached_since=NOW
         )
-        self.assertIn("\n\n", output)
-        continuation = next(line for line in lines if line.startswith(" " * 14 + "1w"))
-        self.assertTrue(continuation.startswith(" " * 14))
+        failed = ProviderSnapshot(name="Codex", ok=False, source="cli", error="boom")
+        for snap, style in (
+            (_codex(), "accent.codex"),
+            (cached, "text.yellow"),
+            (failed, "text.red"),
+        ):
+            with self.subTest(style=style):
+                colored = _capture_colored(build_dashboard([snap], NOW, 0), width=100)
+                self.assertIn(f"\x1b[38;5;{THEME.styles[style].color.number}m╭─", colored)
 
     def test_width_sweep_never_overflows(self) -> None:
         snaps = [
@@ -154,27 +169,36 @@ class NowListLayoutTests(unittest.TestCase):
                 self.assertTrue(all(len(line) <= width for line in output.splitlines()))
 
     def test_bar_and_reset_columns_follow_width_rules(self) -> None:
-        output_78 = _capture(build_dashboard([_codex()], NOW, 30), width=78)
-        output_79 = _capture(build_dashboard([_codex()], NOW, 30), width=79)
-        self.assertNotIn("▓", output_78)
-        self.assertNotIn("░", output_78)
-        self.assertIn("▓", output_79)
-        self.assertIn("Mar 17 21:00", output_78)
-        output_47 = _capture(build_dashboard([_codex()], NOW, 30), width=47)
-        output_48 = _capture(build_dashboard([_codex()], NOW, 30), width=48)
-        self.assertNotIn("Mar 17", output_47)
-        self.assertIn("13:16", output_48)
-        self.assertIn("30% behind", output_47)
-        self.assertIn("41% ahead", output_47)
+        narrow = _capture(build_dashboard([_codex()], NOW, 30), width=68)
+        self.assertNotIn("▓", narrow)
+        self.assertNotIn("░", narrow)
+        self.assertIn("Mar 17 21:00", narrow)
+        self.assertIn("▓", _capture(build_dashboard([_codex()], NOW, 30), width=69))
+        self.assertIn("Mar 17 21:00", _capture(build_dashboard([_codex()], NOW, 30), width=44))
+        output_43 = _capture(build_dashboard([_codex()], NOW, 30), width=43)
+        self.assertNotIn("Mar 17", output_43)
+        self.assertIn("30% behind", output_43)
+        self.assertIn("41% ahead", output_43)
 
-    def test_height_drops_blank_lines_when_list_does_not_fit(self) -> None:
-        snaps = [_codex(), _claude()]
-        tall = _render_lines(build_dashboard(snaps, NOW, 30), width=100, height=100)
-        self.assertIn("", tall[2:8])
-        tight = _render_lines(build_dashboard(snaps, NOW, 30), width=100, height=8)
-        self.assertLessEqual(len(tight), 8)
-        body = tight[2:-2]
-        self.assertTrue(all(line.strip() for line in body))
+    def test_short_windows_tighten_then_name_what_is_hidden(self) -> None:
+        def body(height: int) -> str:
+            lines = _render_lines(
+                build_dashboard([_codex(), _claude()], NOW, 0), width=100, height=height
+            )
+            self.assertLessEqual(len(lines), height)
+            self.assertIn("q quit", " ".join(lines))
+            return "\n".join(lines)
+
+        self.assertEqual(body(12).count("╭"), 2)
+        for height in (11, 10, 9):
+            with self.subTest(height=height):
+                self.assertEqual(body(height).count("╭"), 1)
+                self.assertIn("├─ Claude", body(height))
+        self.assertNotIn("╭", body(8))
+        self.assertNotIn("too short", body(6))
+        cut = body(5)
+        self.assertIn("Window too short for: Claude", cut)
+        self.assertIn("Codex", cut)
 
 
 class NowListBehaviorTests(unittest.TestCase):
@@ -315,12 +339,10 @@ class NowListBehaviorTests(unittest.TestCase):
         output = _capture(build_dashboard([snap], NOW, 30), width=60)
         lines = output.splitlines()
         self.assertIn("Claude", lines[2])
-        self.assertIn("error:", lines[2])
+        self.assertIn("error:", lines[3])
         self.assertTrue(all(len(line) <= 60 for line in lines))
-        truncated = "connection timeout while contacting upstream provider gateway " * 2
-        joined = " ".join(line.strip() for line in lines[2:-2])
-        self.assertIn(f"error: {truncated[:59]}…", joined)
-        self.assertTrue(any(line.startswith(" " * 14) for line in lines[3:]))
+        joined = " ".join(line.strip("│ ") for line in lines[3:-3])
+        self.assertIn(f"error: {message.strip()}", joined)
         self.assertNotIn("▓", output)
 
     def test_error_wording_variants(self) -> None:
@@ -345,7 +367,7 @@ class NowListBehaviorTests(unittest.TestCase):
         self.assertIn("auth error — press [1] to fix", output_auth)
         self.assertNotIn("auth failed", output_auth)
 
-    def test_badges_indented_under_rows(self) -> None:
+    def test_badges_sit_inside_the_card(self) -> None:
         codex = ProviderSnapshot(
             name="Codex",
             ok=True,
@@ -374,8 +396,8 @@ class NowListBehaviorTests(unittest.TestCase):
         self.assertIn("rate limited; cached 14m", output)
         self.assertIn("retrying; cached 14m", output)
         self.assertIn("cached 3m", output)
-        self.assertIn(" " * 14 + "offline 3m", output)
-        self.assertIn(" " * 14 + "rate limited; cached 14m", output)
+        self.assertIn("│ offline 3m", output)
+        self.assertIn("│ rate limited; cached 14m", output)
         cached_only = ProviderSnapshot(
             name="Codex", ok=True, source="snapshot (cached)", data=_codex().data
         )
@@ -486,7 +508,7 @@ class NowListBehaviorTests(unittest.TestCase):
             width=100,
         )
         header = output.splitlines()[0]
-        self.assertIn("updated 08:22 · refresh in 57s", header)
+        self.assertIn("updated 08:22 · just now", header)
         footer = output.splitlines()[-1]
         self.assertIn("s sort: Most urgent", footer)
         self.assertIn("r refresh", footer)
@@ -497,12 +519,17 @@ class NowListBehaviorTests(unittest.TestCase):
         self.assertLess(footer.index("r refresh"), footer.index("t History"))
         self.assertLess(footer.index("t History"), footer.index("q quit"))
         narrow = _capture(build_dashboard([_codex()], NOW, 57), width=60)
-        self.assertIn("08:22 · 57s", narrow.splitlines()[0])
+        self.assertIn("08:22 · just now", narrow.splitlines()[0])
         updating = _capture(
             build_dashboard([_codex()], NOW, 0, updating=True, update_elapsed=1.2), width=100
         )
         self.assertIn("refreshing 1.2s", updating.splitlines()[0])
         self.assertNotIn("updated", updating.splitlines()[0])
+
+    def test_failed_refresh_is_reported_with_data_age(self) -> None:
+        dashboard = build_dashboard([_codex()], NOW, 300, refresh_failed=True)
+        self.assertIn("refresh failed · 08:22 · 5m ago", _capture(dashboard, width=100))
+        self.assertIn("refresh failed", _capture(dashboard, width=50).splitlines()[0])
 
     def test_narrow_footer_keeps_quit(self) -> None:
         output = _capture(build_dashboard([_codex()], NOW, 57, sort_option="urgent"), width=40)

@@ -3,8 +3,8 @@
 Recreation of the `python3 -m gradus` live dashboard, built from `gradus/gradus/ui.py` and
 `docs/screenshots/dashboard.png`.
 
-> **Superseded layout (accepted 2026-12-21).** The terminal now shows one aligned provider list
-> (`gradus/now_view.py`) and a shared-timeline History tab (`gradus/history_view.py`). The packed
+> **Superseded layout (accepted 2026-12-21).** The terminal now shows one full-width bordered card per
+> provider (`gradus/now_view.py`) and a shared-timeline History tab (`gradus/history_view.py`). The packed
 > cards, depleted micro cards and sub-79-column compact layout recreated below are the previous
 > design. Colours, thresholds and wording still apply.
 

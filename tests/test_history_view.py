@@ -6,7 +6,7 @@ import ast
 import math
 import pathlib
 import threading
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from io import StringIO
 from types import SimpleNamespace
@@ -15,7 +15,7 @@ from unittest.mock import patch
 import pytest
 from rich.console import Console
 
-from gradus.__main__ import main
+from gradus.__main__ import _load_history_state, main
 from gradus.history_view import (
     HistoryPoint,
     HistoryState,
@@ -399,7 +399,52 @@ def test_chrome_header_and_footer_fit_narrow_width() -> None:
     assert len(footer) <= 32
 
 
-def test_live_loop_preserves_history_state_across_tab_toggles() -> None:
+class _FakeLive:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_a):
+        return False
+
+    def update(self, *_a, **_kw):
+        return None
+
+    def refresh(self):
+        return None
+
+
+@contextmanager
+def _live_loop(tmp_path, stdin, fake_select):
+    """Patch main() so its live loop runs on scripted keys and touches no real state."""
+    canonical = ([], BASE_TIME)
+    args = SimpleNamespace(
+        history_at=None,
+        verify_refresh_health=False,
+        refresh_snapshot=False,
+        json=False,
+        once=False,
+        debug=False,
+        providers=None,
+        interval=5,
+    )
+    with (
+        patch("gradus.__main__.parse_args", return_value=args),
+        patch("gradus.__main__._TUI_SETTINGS_PATH", tmp_path / "tui-settings.json"),
+        patch("gradus.__main__._setup_logging"),
+        patch("gradus.__main__._load_config", return_value={}),
+        patch("gradus.__main__.os.getcwd", return_value="."),
+        patch("gradus.__main__.sys.stdin", stdin),
+        patch("gradus.__main__.select.select", side_effect=fake_select),
+        patch("gradus.__main__._cbreak_mode", return_value=nullcontext()),
+        patch("gradus.__main__.Live", return_value=_FakeLive()),
+        patch("gradus.__main__._canonical_or_refresh", return_value=canonical),
+        patch("gradus.__main__._read_canonical_snapshots", return_value=canonical),
+        patch("gradus.__main__._snapshot_signature", return_value=(1, 1)),
+    ):
+        yield
+
+
+def test_live_loop_preserves_history_state_across_tab_toggles(tmp_path) -> None:
     series = {
         ("Claude", "5h"): (_point(60, 90.0, 0.1), _point(0, 80.0, 0.1)),
         ("Codex", "5h"): (_point(60, 70.0, 0.0), _point(0, 60.0, 0.0)),
@@ -431,43 +476,8 @@ def test_live_loop_preserves_history_state_across_tab_toggles() -> None:
         return (rlist, [], [])
 
     stdin = SimpleNamespace(isatty=lambda: True, read=lambda _n: next(script))
-    canonical = ([], BASE_TIME)
-    args = SimpleNamespace(
-        history_at=None,
-        verify_refresh_health=False,
-        refresh_snapshot=False,
-        json=False,
-        once=False,
-        debug=False,
-        providers=None,
-        interval=5,
-    )
-
-    class _FakeLive:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *_a):
-            return False
-
-        def update(self, *_a, **_kw):
-            return None
-
-        def refresh(self):
-            return None
-
     with (
-        patch("gradus.__main__.parse_args", return_value=args),
-        patch("gradus.__main__._setup_logging"),
-        patch("gradus.__main__._load_config", return_value={}),
-        patch("gradus.__main__.os.getcwd", return_value="."),
-        patch("gradus.__main__.sys.stdin", stdin),
-        patch("gradus.__main__.select.select", side_effect=fake_select),
-        patch("gradus.__main__._cbreak_mode", return_value=nullcontext()),
-        patch("gradus.__main__.Live", return_value=_FakeLive()),
-        patch("gradus.__main__._canonical_or_refresh", return_value=canonical),
-        patch("gradus.__main__._read_canonical_snapshots", return_value=canonical),
-        patch("gradus.__main__._snapshot_signature", return_value=(1, 1)),
+        _live_loop(tmp_path, stdin, fake_select),
         patch("gradus.__main__._read_tui_history", side_effect=fake_read_history),
         patch("gradus.__main__.build_history_view", side_effect=spy_build),
         patch("gradus.__main__.build_dashboard"),
@@ -477,3 +487,63 @@ def test_live_loop_preserves_history_state_across_tab_toggles() -> None:
     # Default selection was ("Copilot", "mo") (lowest > 0); "k" moved up to ("Codex", "5h")
     # and "z" switched zoom to "24 hours". Toggling back to Now and returning kept that state.
     assert seen_states[-1] == HistoryState(selected=("Codex", "5h"), cursor=None, zoom="24 hours")
+
+    # The window and zoom also survive a relaunch.
+    with patch("gradus.__main__._TUI_SETTINGS_PATH", tmp_path / "tui-settings.json"):
+        assert _load_history_state() == HistoryState(selected=("Codex", "5h"), zoom="24 hours")
+
+
+@pytest.mark.parametrize("width", [72, 80, 100])
+def test_footer_labels_match_what_keys_do(width: int) -> None:
+    series = {("Codex", "5h"): (_point(60, 70.0, 0.0), _point(0, 60.0, 0.0))}
+
+    def footer(state: HistoryState) -> str:
+        view = build_history_view(series, "ok", BASE_TIME, state, width=width, height=30)
+        return _capture(view, width=width).rstrip().splitlines()[-1]
+
+    latest = footer(HistoryState())
+    assert "t Now" in latest and "r refresh" in latest and "q quit" in latest
+    assert "back to" not in latest and "n latest" not in latest
+    moved = footer(HistoryState(cursor=BASE_TIME - timedelta(days=2), zoom="24 hours"))
+    assert "n latest" in moved and "t Now" in moved and "q quit" in moved
+
+
+def test_history_reports_failed_refresh() -> None:
+    view = build_history_view({}, "ok", BASE_TIME, width=80, height=20, refresh_failed=True)
+    assert "refresh failed" in _capture(view, width=80)
+
+
+@pytest.mark.parametrize("outcome", [RuntimeError("boom"), 1])
+def test_failed_manual_refresh_keeps_the_app_open_and_says_so(tmp_path, outcome) -> None:
+    keys = iter(("r", "q"))
+    failed_shown = threading.Event()
+    pressed_refresh = False
+
+    def fake_select(rlist, _w, _x, _timeout):
+        nonlocal pressed_refresh
+        if not pressed_refresh:
+            pressed_refresh = True
+            return (rlist, [], [])
+        return (rlist, [], []) if failed_shown.is_set() else ([], [], [])
+
+    def spy_dashboard(*_args, refresh_failed=False, **_kwargs):
+        if refresh_failed:
+            failed_shown.set()
+
+    stdin = SimpleNamespace(isatty=lambda: True, read=lambda _n: next(keys))
+    refresh = {"side_effect": outcome} if isinstance(outcome, Exception) else {"return_value": 1}
+    with (
+        _live_loop(tmp_path, stdin, fake_select),
+        patch("gradus.__main__._refresh_snapshot_once", **refresh),
+        patch("gradus.__main__.build_dashboard", side_effect=spy_dashboard),
+    ):
+        assert main() is None
+    assert failed_shown.is_set()
+
+
+def test_short_window_says_which_rows_are_showing() -> None:
+    series = _twelve_row_seven_day_series()
+    short = _capture(build_history_view(series, "ok", BASE_TIME, width=80, height=16), width=80)
+    tall = _capture(build_history_view(series, "ok", BASE_TIME, width=80, height=40), width=80)
+    assert " of 12" in short
+    assert " of 12" not in tall

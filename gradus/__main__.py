@@ -36,6 +36,7 @@ from .history import (
     recent_auth_failure_count,
 )
 from .history_view import (
+    ZOOM_OPTIONS,
     HistorySeries,
     HistoryState,
     build_history_loading_screen,
@@ -520,6 +521,11 @@ def _canonical_or_refresh(
         return current
     _refresh_snapshot_once(cwd, enabled_providers, debug)
     return _read_canonical_snapshots(for_display=True)
+
+
+def _snapshot_age_seconds(updated_at: datetime) -> int:
+    """Return whole seconds since the displayed snapshot was written, never negative."""
+    return max(0, int((datetime.now().astimezone() - updated_at.astimezone()).total_seconds()))
 
 
 def _is_auth_error(snapshot: ProviderSnapshot) -> bool:
@@ -1577,27 +1583,57 @@ _TUI_SETTINGS_PATH = RUNTIME_PATHS.tui_settings_path
 _TUI_SORT_OPTIONS = ("name", "urgent", "reset")
 
 
-def _load_tui_sort_option() -> str:
-    """Read the device-local TUI sort preference, defaulting to historical A-Z."""
+def _load_tui_settings() -> dict[str, object]:
+    """Read the device-local TUI settings, or an empty mapping when unreadable."""
     try:
         payload = json.loads(_TUI_SETTINGS_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return "name"
-    option = payload.get("sort") if isinstance(payload, dict) else None
-    return option if option in _TUI_SORT_OPTIONS else "name"
+    except (OSError, ValueError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
 
 
-def _save_tui_sort_option(option: str) -> None:
-    """Atomically persist the device-local TUI sort preference."""
-    if option not in _TUI_SORT_OPTIONS:
-        return
+def _save_tui_settings(**changes: object) -> None:
+    """Atomically merge changes into the device-local TUI settings."""
     _TUI_SETTINGS_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     temporary = _TUI_SETTINGS_PATH.with_suffix(".tmp")
     fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
-        json.dump({"sort": option}, handle)
+        json.dump({**_load_tui_settings(), **changes}, handle)
         handle.write("\n")
     os.replace(temporary, _TUI_SETTINGS_PATH)
+
+
+def _load_tui_sort_option() -> str:
+    """Read the device-local TUI sort preference, defaulting to historical A-Z."""
+    option = _load_tui_settings().get("sort")
+    return option if option in _TUI_SORT_OPTIONS else "name"
+
+
+def _save_tui_sort_option(option: str) -> None:
+    """Persist the device-local TUI sort preference."""
+    if option in _TUI_SORT_OPTIONS:
+        _save_tui_settings(sort=option)
+
+
+def _load_history_state() -> HistoryState:
+    """Restore the last History window and zoom; the time cursor always starts at the latest."""
+    settings = _load_tui_settings()
+    zoom, window = settings.get("history_zoom"), settings.get("history_window")
+    selected = None
+    if isinstance(window, list) and len(window) == 2 and all(isinstance(v, str) for v in window):
+        selected = (window[0], window[1])
+    return HistoryState(
+        selected=selected, zoom=zoom if zoom in ZOOM_OPTIONS else HistoryState().zoom
+    )
+
+
+def _save_history_state(state: HistoryState) -> None:
+    """Persist the History window and zoom, never blocking exit on a write failure."""
+    window = list(state.selected) if state.selected else None
+    try:
+        _save_tui_settings(history_zoom=state.zoom, history_window=window)
+    except OSError:
+        log.warning("could not save the History view settings", exc_info=True)
 
 
 def _next_tui_sort_option(option: str) -> str:
@@ -1772,7 +1808,7 @@ def main() -> int:
             build_dashboard(
                 snapshots,
                 updated_at,
-                0,
+                _snapshot_age_seconds(updated_at),
                 fix_actions=_build_fix_actions(snapshots),
                 sort_option=sort_option,
             )
@@ -1790,7 +1826,8 @@ def main() -> int:
     history_active = False
     history_series: HistorySeries = {}
     history_status = "missing"
-    history_state = HistoryState()
+    history_state = saved_history_state = _load_history_state()
+    refresh_failed = False
     history_loaded = False
     history_future = None
     history_load_started: float | None = None
@@ -1866,6 +1903,7 @@ def main() -> int:
                         width=console.width,
                         height=console.height,
                         refresh_elapsed=refresh_elapsed,
+                        refresh_failed=refresh_failed,
                     )
 
                 def toggle_history_tab() -> None:
@@ -1916,6 +1954,7 @@ def main() -> int:
                         if watched is not None and new_signature != snapshot_signature:
                             current, updated_at = watched
                             snapshot_signature = new_signature
+                            refresh_failed = False
                         if (
                             history_active
                             and history_future is None
@@ -1928,7 +1967,8 @@ def main() -> int:
                             view = build_dashboard(
                                 current,
                                 updated_at,
-                                remaining,
+                                _snapshot_age_seconds(updated_at),
+                                refresh_failed=refresh_failed,
                                 fix_actions=fix_actions,
                                 sort_option=sort_option,
                             )
@@ -2039,12 +2079,19 @@ def main() -> int:
                                         elif key in ("s", "S"):
                                             sort_option = _next_tui_sort_option(sort_option)
                                             _save_tui_sort_option(sort_option)
+                                        elif key in fix_actions:
+                                            _, kind, target = fix_actions[key]
+                                            _launch_fix(kind, target)
                                     if quit_requested:
                                         break
                             else:
                                 time.sleep(0.12)
                         if not quit_requested:
-                            refresh_future.result()
+                            try:
+                                refresh_failed = refresh_future.result() != 0
+                            except Exception:  # noqa: BLE001 - report it; keep the last good data
+                                log.exception("manual refresh failed")
+                                refresh_failed = True
                             watched = _read_canonical_snapshots(for_display=True)
                             if watched is not None:
                                 current, updated_at = watched
@@ -2058,6 +2105,8 @@ def main() -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        if history_state != saved_history_state:
+            _save_history_state(history_state)
         history_executor.shutdown(wait=False, cancel_futures=True)
         for provider in cleanup:
             provider.close()

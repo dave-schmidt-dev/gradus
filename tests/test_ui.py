@@ -898,7 +898,7 @@ class ProviderPanelTests(unittest.TestCase):
             },
         )
         wide = _capture(_provider_view(snap, self.now), width=100)
-        narrow = _capture(_provider_view(snap, self.now), width=78)
+        narrow = _capture(_provider_view(snap, self.now), width=68)
 
         self.assertIn("▓", wide)
         self.assertNotIn("▓", narrow)
@@ -1647,7 +1647,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "premium_reset": "Resets Apr 01 at 12:00 AM",
             },
         )
-        output = _capture(_provider_view(snap, self.now), width=70)
+        output = _capture(_provider_view(snap, self.now), width=68)
         self.assertIn(" !", output)
         self.assertIn("mo", output)
         self.assertIn("empty", output)
@@ -1664,7 +1664,7 @@ class ProviderPanelTests(unittest.TestCase):
                 "premium_reset": "Resets Apr 01 at 12:00 AM",
             },
         )
-        output = _capture(_provider_view(snap, self.now), width=70)
+        output = _capture(_provider_view(snap, self.now), width=68)
         self.assertIn(" !", output)
         self.assertIn("mo", output)
         self.assertIn("empty", output)
@@ -1781,7 +1781,7 @@ class DashboardTests(unittest.TestCase):
         dashboard = build_dashboard([self.codex_snap], self.now, 30)
         output = _capture(dashboard, width=80)
         self.assertIn("Gradus", output)
-        self.assertIn("updated 08:22 · refresh in 30s", output)
+        self.assertIn("updated 08:22 · just now", output)
         self.assertIn("q quit", output)
         self.assertIn("s sort: Name A-Z", output)
 
@@ -2021,19 +2021,25 @@ class NarrowTerminalTests(unittest.TestCase):
         self.assertIn("Claude", output)
 
 
-class CountdownDisplayTests(unittest.TestCase):
-    """Verify countdown values render correctly in the dashboard header."""
+class HeaderStatusTests(unittest.TestCase):
+    """Verify the dashboard header reports data age, never a refresh it does not run."""
 
-    def test_countdown_shows_padded_seconds(self) -> None:
+    def test_header_shows_snapshot_age(self) -> None:
         now = datetime(2026, 3, 14, 8, 22, 30)
         snap = ProviderSnapshot(
             name="Codex", ok=True, source="cli", data={"five_hour_percent_left": 50}
         )
-        for seconds in (120, 60, 5, 1):
+        for seconds, age in (
+            (0, "just now"),
+            (119, "1m ago"),
+            (7200, "2h ago"),
+            (172800, "2d ago"),
+        ):
             with self.subTest(seconds=seconds):
                 dashboard = build_dashboard([snap], now, seconds)
                 output = _capture(dashboard, width=80)
-                self.assertIn(f"refresh in {seconds}s", output)
+                self.assertIn(f"updated 08:22 · {age}", output)
+                self.assertNotIn("refresh in", output)
 
     def test_updating_shows_elapsed(self) -> None:
         now = datetime(2026, 3, 14, 8, 22, 30)
