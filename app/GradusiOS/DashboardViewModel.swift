@@ -212,6 +212,7 @@ public final class DashboardViewModel: ObservableObject {
     let resetNotificationScheduler: ResetNotificationScheduling?
     let notificationAuthorizationSource: NotificationAuthorizationSource?
     let liveLifecycleGate: LiveLifecycleGate?
+    let syncCrashGuard: SyncCrashGuard?
     let widgetSnapshotPublisher: WidgetSnapshotPublisher?
     let syncWakeRecording: any SyncWakeRecording
     let sharedDeltaRead = SharedDeltaRead()
@@ -310,7 +311,8 @@ public final class DashboardViewModel: ObservableObject {
         syncWakeRecording: any SyncWakeRecording = NoopSyncWakeRecording(),
         initialAccountStatus: CKAccountStatus = .couldNotDetermine,
         userDefaults: UserDefaults = .standard,
-        syncFetchTimeoutSeconds: TimeInterval = SyncDeadline.foregroundFetchSeconds
+        syncFetchTimeoutSeconds: TimeInterval = SyncDeadline.foregroundFetchSeconds,
+        syncCrashGuard: SyncCrashGuard? = nil
     ) {
         self.cache = cache
         self.fetcher = fetcher
@@ -321,6 +323,7 @@ public final class DashboardViewModel: ObservableObject {
         self.resetNotificationScheduler = resetNotificationScheduler
         self.notificationAuthorizationSource = notificationAuthorizationSource
         self.liveLifecycleGate = liveLifecycleGate
+        self.syncCrashGuard = syncCrashGuard
         self.widgetSnapshotPublisher = widgetSnapshotPublisher
         self.syncWakeRecording = syncWakeRecording
         self.userDefaults = userDefaults

@@ -21,6 +21,7 @@ Planned as 1.11.0.
 
 ### Fixed
 
+- The iPhone and iPad app now clears its cached sync state after three consecutive interrupted syncs so a crash loop can recover on the next launch.
 - Usage history recorded before Cursor was removed is readable again. Each of those records was rejected whole, which hid up to seven days of history for every other provider.
 
 ### Changed

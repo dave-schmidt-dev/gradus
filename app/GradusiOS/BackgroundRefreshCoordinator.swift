@@ -26,15 +26,21 @@ final class UIKitBackgroundRefreshTaskControl: BackgroundRefreshTaskControl, @un
 private final class BackgroundRefreshDelivery: @unchecked Sendable {
     private let task: any BackgroundRefreshTaskControl
     private let recording: any SyncWakeRecording
+    private let onExpiration: (@Sendable () -> Void)?
     private let lock = NSLock()
     private var completed = false
     private var workTask: Task<Void, Never>?
     private var readTask: Task<BackgroundRefreshReadOutcome, Never>?
     private var rearmWaitTask: Task<Bool, Never>?
 
-    init(task: any BackgroundRefreshTaskControl, recording: any SyncWakeRecording) {
+    init(
+        task: any BackgroundRefreshTaskControl,
+        recording: any SyncWakeRecording,
+        onExpiration: (@Sendable () -> Void)? = nil
+    ) {
         self.task = task
         self.recording = recording
+        self.onExpiration = onExpiration
     }
 
     func install(work: Task<Void, Never>) {
@@ -91,6 +97,7 @@ private final class BackgroundRefreshDelivery: @unchecked Sendable {
         lock.unlock()
 
         if expired {
+            onExpiration?()
             recording.record(source: .scheduled, stage: .expiration, outcome: .failure)
             work?.cancel()
             read?.cancel()
@@ -117,6 +124,7 @@ final class BackgroundRefreshCoordinator {
     private let register: Register?
     private let now: @Sendable () -> Date
     private let rearmWaitSeconds: TimeInterval
+    private let onExpiration: (@Sendable () -> Void)?
     private var didRegister = false
     private var scheduleGeneration: UInt64 = 0
 
@@ -127,7 +135,8 @@ final class BackgroundRefreshCoordinator {
         read: @escaping Read,
         register: Register? = nil,
         now: @escaping @Sendable () -> Date = { Date() },
-        rearmWaitSeconds: TimeInterval = SyncDeadline.scheduledRearmSeconds
+        rearmWaitSeconds: TimeInterval = SyncDeadline.scheduledRearmSeconds,
+        onExpiration: (@Sendable () -> Void)? = nil
     ) {
         self.scheduler = scheduler
         self.recording = recording
@@ -136,6 +145,7 @@ final class BackgroundRefreshCoordinator {
         self.register = register
         self.now = now
         self.rearmWaitSeconds = rearmWaitSeconds
+        self.onExpiration = onExpiration
     }
 
     func registerOnce() {
@@ -143,12 +153,15 @@ final class BackgroundRefreshCoordinator {
         didRegister = true
         guard let register else { return }
         let recording = recording
-        let succeeded = register { [weak self, recording] task in
+        let onExpiration = onExpiration
+        let succeeded = register { [weak self, recording, onExpiration] task in
             guard let self else {
                 task.complete(success: false)
                 return
             }
-            let delivery = BackgroundRefreshDelivery(task: task, recording: recording)
+            let delivery = BackgroundRefreshDelivery(
+                task: task, recording: recording, onExpiration: onExpiration
+            )
             task.setExpirationHandler { delivery.expire() }
             let work = Task { @MainActor [weak self, delivery] in
                 guard let self else {

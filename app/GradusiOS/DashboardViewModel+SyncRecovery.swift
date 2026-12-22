@@ -50,6 +50,20 @@ extension DashboardViewModel {
         allowRetryOnExpiredToken: Bool,
         attempt: IncrementalSyncAttempt
     ) async -> BackgroundRefreshReadOutcome {
+        syncCrashGuard?.begin()
+        defer { syncCrashGuard?.end() }
+        return await performIncrementalSyncBody(
+            using: fetcher, token: token,
+            allowRetryOnExpiredToken: allowRetryOnExpiredToken, attempt: attempt
+        )
+    }
+
+    private func performIncrementalSyncBody(
+        using fetcher: ZoneChangesFetcher,
+        token: Data?,
+        allowRetryOnExpiredToken: Bool,
+        attempt: IncrementalSyncAttempt
+    ) async -> BackgroundRefreshReadOutcome {
         guard canApplySyncResult(
             attempt.generation, requestSequence: attempt.requestSequence,
             lifecycleEpoch: attempt.lifecycleEpoch
@@ -163,7 +177,7 @@ extension DashboardViewModel {
         }
         var retryAttempt = attempt
         retryAttempt.replacesProviderSet = true
-        return await performIncrementalSync(
+        return await performIncrementalSyncBody(
             using: fetcher, token: nil, allowRetryOnExpiredToken: false, attempt: retryAttempt
         )
     }

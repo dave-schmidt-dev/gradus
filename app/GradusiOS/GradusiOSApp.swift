@@ -16,6 +16,7 @@ struct GradusiOSApp: App {
     private let subscriptionManager: CKSubscriptionManager?
     private let presenceLifecycle: DevicePresenceLifecycle
     private let uiTestFixture: GradusUITestFixture?
+    private let syncCrashGuard: SyncCrashGuard?
 
     struct CloudKitDependencies {
         let fetcher: CloudFetcher?
@@ -47,6 +48,9 @@ struct GradusiOSApp: App {
         let launchSampleMode = SampleDataMode.isEnabled(
             arguments: CommandLine.arguments, isDebugBuild: Self.isDebugBuild
         )
+        let syncCrashGuard: SyncCrashGuard? = Self.isUITesting || uiTestFixture != nil
+            ? nil : SyncCrashGuard(defaults: .standard)
+        self.syncCrashGuard = syncCrashGuard
         // UI fixtures are wholly deterministic. Keep the gate closed from
         // construction onward so no live lifecycle callback can overwrite a
         // fixture before SwiftUI's `.task` takes its UI-testing short path.
@@ -60,6 +64,12 @@ struct GradusiOSApp: App {
             try? cache.clear()
         }
         Self.seedCacheForUITestsIfRequested(into: cache)
+        if let syncCrashGuard {
+            Self.recoverCacheFromSyncCrashLoopIfNeeded(
+                syncCrashGuard: syncCrashGuard, cache: cache,
+                sampleMode: launchSampleMode, isUITesting: Self.isUITesting
+            )
+        }
 
         let dependencies = launchSampleMode || Self.isUITesting
             ? CloudKitDependencies.offline
@@ -85,7 +95,8 @@ struct GradusiOSApp: App {
             notificationAuthorizationSource: notificationAuthorizationSource,
             liveLifecycleGate: liveLifecycleGate,
             widgetSnapshotPublisher: widgetSnapshotPublisher,
-            syncWakeRecording: syncWakeRecording
+            syncWakeRecording: syncWakeRecording,
+            syncCrashGuard: syncCrashGuard
         )
         uiTestFixture?.apply(to: viewModel)
         _viewModel = StateObject(wrappedValue: viewModel)
@@ -159,6 +170,7 @@ struct GradusiOSApp: App {
                 if phase == .background {
                     appDelegate.liveSceneDidEnterBackground()
                     presenceLifecycle.stop()
+                    syncCrashGuard?.clearMarkIfNoSyncRunning()
                     return
                 }
                 if phase == .active {
@@ -216,14 +228,6 @@ struct GradusiOSApp: App {
 /// rather than reordered so that ordering-sensitive setup stays visible at
 /// each call site in `init()`.
 extension GradusiOSApp {
-    private static func makeNotificationAuthorizationSource(
-        fixture: GradusUITestFixture?,
-        isInert: Bool
-    ) -> NotificationAuthorizationSource {
-        if let fixture { return GradusUITestAuthSource(authorization: fixture.notificationAuthorization) }
-        return isInert ? InertNotificationAuthorizationSource() : SystemNotificationAuthorizationSource()
-    }
-
     /// PM-16: mid-session account-status reset (sign-out/switch-account while
     /// the app is running), reusing the same actor Phase 2a wired on the Mac
     /// side (moved to GradusKit in Phase 3 for exactly this).

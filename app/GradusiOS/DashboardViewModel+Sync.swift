@@ -101,6 +101,8 @@ extension DashboardViewModel {
     static let syncLogger = Logger(subsystem: "com.zerodelta.gradus", category: "sync")
 
     private func performSync(using fetcher: CloudFetcher, attempt: FullSyncAttempt) async -> Bool {
+        syncCrashGuard?.begin()
+        defer { syncCrashGuard?.end() }
         isSyncing = true
         defer { isSyncing = false }
         do {
