@@ -20,6 +20,7 @@ import hashlib
 import itertools
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path, PurePosixPath
 
 TIMEOUT_SECONDS = 60
+UNREACHABLE_CODES = {"1011": "not reachable", "10003": "locked"}
 LOOP_WINDOW = timedelta(minutes=60)
 BUNDLE_IDS = frozenset({"com.zerodelta.gradus.ios", "com.zerodelta.gradus.ios.widget"})
 NOTIFY_SCRIPT = (
@@ -89,7 +91,7 @@ def _try_lock(path: Path) -> Iterator[bool]:
 
 
 def _xcrun(runner: Runner, *args: str) -> None:
-    """Run `xcrun devicectl ARGS`; a timeout or CoreDeviceError 1011 is Unreachable."""
+    """Run `xcrun devicectl ARGS`; a timeout, an absent device or a locked one is Unreachable."""
     try:
         proc = runner([os.environ.get("XCRUN", "/usr/bin/xcrun"), "devicectl", *args])
     except subprocess.TimeoutExpired:
@@ -97,9 +99,13 @@ def _xcrun(runner: Runner, *args: str) -> None:
     except OSError as error:
         raise CrashError(f"cannot run xcrun: {error.strerror}") from None
     if proc.returncode != 0:
-        if "CoreDeviceError error 1011 " in f"{proc.stdout}{proc.stderr}":
-            raise Unreachable("CoreDeviceError 1011")
-        raise CrashError(f"devicectl {args[0]} exited {proc.returncode}")
+        # Only the error domain and code: the full text names the device.
+        codes = re.findall(r"\((\S+) error (-?\d+)", f"{proc.stdout}{proc.stderr}")
+        for code, reason in UNREACHABLE_CODES.items():
+            if ("com.apple.dt.CoreDeviceError", code) in codes:
+                raise Unreachable(reason)
+        detail = ", ".join(f"{domain} {code}" for domain, code in codes) or "no error code"
+        raise CrashError(f"devicectl {args[0]} exited {proc.returncode} ({detail})")
 
 
 def _devicectl_json(runner: Runner, workdir: Path, args: tuple[str, ...], parse: Callable):

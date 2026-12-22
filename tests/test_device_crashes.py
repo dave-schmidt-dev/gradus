@@ -67,6 +67,12 @@ UNREACHABLE = (
 )
 
 
+LOCKED = (
+    "ERROR: The operation failed because the device was still locked. "
+    "(com.apple.dt.CoreDeviceError error 10003 (0x2713))"
+)
+
+
 class FakeSystem:
     """Stands in for xcrun devicectl and osascript behind the injectable runner."""
 
@@ -285,7 +291,7 @@ def test_notification_failure_keeps_the_log_and_exit_zero(system, paths, capsys,
     assert "notification" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("failure", [UNREACHABLE, subprocess.TimeoutExpired("x", 60)])
+@pytest.mark.parametrize("failure", [UNREACHABLE, LOCKED, subprocess.TimeoutExpired("x", 60)])
 def test_unreachable_device_is_one_stderr_line_and_exit_zero(system, paths, capsys, failure):
     system.fail[PHONE] = failure
     system.add("Gradus-1.ips", make_report())
@@ -312,6 +318,17 @@ def test_a_device_that_drops_off_midway_still_notifies_for_logged_crashes(system
     assert run(system, paths) == 0
     assert [r["incident_id"] for r in log_records(paths)] == ["ONE"]
     assert system.notifications()[0][-2] == "Gradus crashed 1 time on iPhone"
+
+
+def test_a_failed_query_reports_only_the_error_codes(system, paths, capsys):
+    system.fail[PHONE] = (
+        f"ERROR: Failed for {PHONE_NAME}. (com.apple.dt.CoreDeviceError error 4 (0x04))\n"
+        "  Connection failed. (com.apple.Mercury.error error 1000 (0x3E8))"
+    )
+    assert run(system, paths) == 1
+    err = capsys.readouterr().err
+    assert "com.apple.dt.CoreDeviceError 4, com.apple.Mercury.error 1000" in err
+    assert PHONE_NAME not in err
 
 
 def test_a_paired_device_without_a_reality_does_not_break_the_run(system, paths):
