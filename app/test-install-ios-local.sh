@@ -52,10 +52,9 @@ pass() { echo "  ok: $*"; }
 # generate` -- which is exactly what the gate does, a few legs after running
 # this file. So assert the YAML first, then that the generated file agrees.
 # Read the YAML through the project's managed environment, like every sibling
-# suite (`uv run pytest`). A bare `python3` resolves to whichever interpreter is
-# first on PATH -- on this machine homebrew's, which happens to have PyYAML,
-# while /usr/bin/python3 does not. That made a gate-registered test depend on
-# PATH ordering rather than on the repo.
+# suite (`uv run pytest`). A bare `python3` follows PATH ordering rather than
+# the repo; host tooling runs on Homebrew Python at /opt/homebrew/bin/python3,
+# so use uv to stay independent of whichever interpreter PATH resolves to.
 PY_RUN=(uv run --quiet python)
 "${PY_RUN[@]}" -c 'import yaml' 2>/dev/null ||
   fail "the project environment has no PyYAML; run 'uv sync' (these assertions read project.yml directly)"

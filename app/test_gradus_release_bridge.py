@@ -674,18 +674,26 @@ class BridgeTests(unittest.TestCase):
             self.assertIn("--successor-correction", invocations[0])
 
     def test_wrappers_do_not_run_release_tools_on_system_python(self) -> None:
-        """`/usr/bin/python3` is 3.9; `release_tools` declares >= 3.11."""
-        for name in (
-            "release-status",
-            "prepare-testflight-candidate",
-            "deploy-testflight",
+        """Homebrew Python is preferred; macOS system Python 3.9 is not used."""
+        for name, assignment in (
+            ("release-status", 'PYTHON_BIN="$(release_python)"'),
+            ("prepare-testflight-candidate", 'PYTHON_BIN="$(release_python)"'),
+            ("deploy-testflight", 'PYTHON_BIN="$(release_python)"'),
+            ("verify-release-ui", 'RELEASE_TOOLS_PYTHON="$(release_python)"'),
         ):
             with self.subTest(wrapper=name):
                 wrapper = (ROOT / "app" / name).read_text(encoding="utf-8")
                 self.assertNotIn('/usr/bin/python3" -m release_tools', wrapper)
                 self.assertNotIn("/usr/bin/python3 -m release_tools", wrapper)
+                self.assertNotIn("/usr/bin/python3", wrapper)
                 self.assertIn("release_python()", wrapper)
-                self.assertIn('PYTHON_BIN="$(release_python)"', wrapper)
+                self.assertIn(assignment, wrapper)
+                resolver = wrapper.split("release_python() {", 1)[1].split("\n}\n", 1)[0]
+                self.assertIn("/opt/homebrew/bin/python3", resolver)
+                self.assertLess(
+                    resolver.index("/opt/homebrew/bin/python3"),
+                    resolver.index("python3 python3.13"),
+                )
 
     def test_release_python_resolves_an_interpreter_release_tools_can_run(self) -> None:
         """The resolver must return a real >= 3.11 interpreter, not just claim to."""
@@ -712,7 +720,7 @@ class BridgeTests(unittest.TestCase):
         self.assertGreaterEqual((major, minor), (3, 11))
 
     def test_both_wrappers_share_one_interpreter_resolver(self) -> None:
-        """A resolver that drifts between the two entry points is worse than none."""
+        """A resolver that drifts between entry points is worse than none."""
         bodies = [
             (ROOT / "app" / name)
             .read_text(encoding="utf-8")
@@ -722,11 +730,13 @@ class BridgeTests(unittest.TestCase):
                 "release-status",
                 "prepare-testflight-candidate",
                 "deploy-testflight",
+                "verify-release-ui",
             )
         ]
 
         self.assertEqual(bodies[0], bodies[1])
         self.assertEqual(bodies[1], bodies[2])
+        self.assertEqual(bodies[2], bodies[3])
 
     def test_prepare_only_uses_git_common_readiness_manifest(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

@@ -11,7 +11,7 @@ SCRIPT_PATH="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/$(basename -
 if [[ "${1:-}" == "--locked" ]]; then
   [[ "$#" -eq 1 ]] || fail "unexpected arguments while holding the Simulator lock"
   inventory="$(xcrun simctl list devices --json)" || fail "could not list Simulator devices"
-  candidates="$(printf '%s' "$inventory" | /usr/bin/python3 -c '
+  candidates="$(printf '%s' "$inventory" | /opt/homebrew/bin/python3 -c '
 import json
 import re
 import sys

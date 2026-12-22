@@ -319,7 +319,7 @@ create_candidate_workspace() {
 
 persist_identity_allocation() {
   local path="$1" candidate_id="$2" build="$3" marketing_version="$4"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$path" "$candidate_id" "$build" "$marketing_version" <<'PY'
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$path" "$candidate_id" "$build" "$marketing_version" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from release_candidate.allocation import persist  # noqa: E402
@@ -330,7 +330,7 @@ PY
 
 consume_identity_allocation_proof() {
   local proof_path="$1" allocation_path="$2" marketing_version="$3" candidate_id="$4"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$proof_path" "$allocation_path" "$marketing_version" "$candidate_id" <<'PY'
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$proof_path" "$allocation_path" "$marketing_version" "$candidate_id" <<'PY'
 import json
 import os
 import re
@@ -440,7 +440,7 @@ PY
 
 read_identity_allocation() {
   local path="$1"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$path" <<'PY'
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$path" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from release_candidate.allocation import load  # noqa: E402
@@ -455,7 +455,7 @@ PY
 
 persist_upload_reconciliation() {
   local path="$1" candidate_id="$2" artifact_digest="$3" transport_status="$4"
-  /usr/bin/python3 - "$path" "$candidate_id" "$artifact_digest" "$transport_status" <<'PY'
+  /opt/homebrew/bin/python3 - "$path" "$candidate_id" "$artifact_digest" "$transport_status" <<'PY'
 import json
 import os
 import sys
@@ -520,7 +520,7 @@ persist_upload_failure_diagnostics() {
   # credential values before retaining the transcript in the candidate
   # workspace.
   local source_path="$1" destination_path="$2" transport_status="$3"
-  /usr/bin/python3 - "$source_path" "$destination_path" "$transport_status" <<'PY'
+  /opt/homebrew/bin/python3 - "$source_path" "$destination_path" "$transport_status" <<'PY'
 import os
 import sys
 import tempfile
@@ -578,7 +578,7 @@ persist_delivery_receipt() {
   # claim than "the artifact I hold was the one delivered".
   local path="$1" candidate_id="$2" marketing_version="$3" build="$4"
   local artifact_digest="$5" artifact_bytes="$6" delivery_uuid="$7"
-  /usr/bin/python3 - "$path" "$candidate_id" "$marketing_version" "$build" \
+  /opt/homebrew/bin/python3 - "$path" "$candidate_id" "$marketing_version" "$build" \
     "$artifact_digest" "$artifact_bytes" "$delivery_uuid" <<'PY'
 import json
 import os
@@ -632,7 +632,7 @@ delivery_receipt_matches() {
   # different build, and adopting it would attest bytes that were never sent.
   local path="$1" candidate_id="$2" build="$3" artifact_digest="$4"
   [[ -f "$path" ]] || return 1
-  /usr/bin/python3 - "$path" "$candidate_id" "$build" "$artifact_digest" <<'PY'
+  /opt/homebrew/bin/python3 - "$path" "$candidate_id" "$build" "$artifact_digest" <<'PY'
 import json
 import sys
 
@@ -671,7 +671,7 @@ failure_hook() {
 
 assert_candidate_not_in_flight() {
   local ledger_path="$1" allow_assigned="${2:-0}" allow_uploaded="${3:-0}"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$allow_assigned" "$allow_uploaded" <<'PY'
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$allow_assigned" "$allow_uploaded" <<'PY'
 import sys
 
 script_dir, ledger_path, allow_assigned, allow_uploaded = sys.argv[1:]
@@ -695,7 +695,7 @@ PY
 
 read_prepared_candidate() {
   local ledger_path="$1"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$ledger_path" <<'PY'
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$ledger_path" <<'PY'
 import hashlib
 import json
 import sys
@@ -761,7 +761,7 @@ PY
 
 persist_candidate_ipa() {
   local source_path="$1" destination_path="$2"
-  /usr/bin/python3 - "$source_path" "$destination_path" <<'PY'
+  /opt/homebrew/bin/python3 - "$source_path" "$destination_path" <<'PY'
 import os
 import shutil
 import sys
@@ -796,7 +796,7 @@ PY
 
 validate_walkthrough_owner_review() {
   local ledger_path="$1" review_path="$2"
-  PYTHONPATH="$SCRIPT_DIR" /usr/bin/python3 - "$ledger_path" "$review_path" <<'PY'
+  PYTHONPATH="$SCRIPT_DIR" /opt/homebrew/bin/python3 - "$ledger_path" "$review_path" <<'PY'
 import sys
 from release_candidate.ledger import CandidateLedger
 from release_candidate.walkthrough import WalkthroughError, validate_owner_review
@@ -815,7 +815,7 @@ persist_candidate_evidence() {
   local producer_evidence_digest="${11}" walkthrough_path="${12}" walkthrough_digest="${13}" producer_published_at="${14}"
   local candidate_workspace="${15}" ipa_path="${16}"
   local refresh_existing="${17:-0}"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$evidence_record_path" "$candidate_id" \
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$evidence_record_path" "$candidate_id" \
     "$source_digest" "$project_digest" "$artifact_digest" "$build" "$marketing_version" \
     "$source_revision" "$producer_build" "$producer_evidence_digest" "$walkthrough_path" \
     "$walkthrough_digest" "$producer_published_at" "$candidate_workspace" "$ipa_path" "$refresh_existing" <<'PY'
@@ -919,7 +919,7 @@ prepare_candidate_ledger() {
   local artifact_digest="$5" build="$6" marketing_version="$7" source_revision="$8" producer_build="$9"
   local producer_evidence_digest="${10}" producer_published_at="${11}" candidate_workspace="${12}" ipa_path="${13}"
   local supersedes_reason="${14:-}" archive_root="${15:-}" rollover_uploaded="${16:-0}"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$candidate_id" "$source_digest" "$project_digest" \
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$candidate_id" "$source_digest" "$project_digest" \
     "$artifact_digest" "$build" "$marketing_version" "$source_revision" "$producer_build" \
     "$producer_evidence_digest" "$producer_published_at" "$candidate_workspace" "$ipa_path" \
     "$supersedes_reason" "$archive_root" "$rollover_uploaded" <<'PY'
@@ -957,7 +957,7 @@ PY
 
 transition_candidate_state() {
   local ledger_path="$1" target="$2"
-  /usr/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$target" <<'PY'
+  /opt/homebrew/bin/python3 - "$SCRIPT_DIR" "$ledger_path" "$target" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from release_candidate.ledger import CandidateError, CandidateLedger  # noqa: E402
@@ -994,7 +994,7 @@ assert_required_entitlement() {
 
 validate_profile() {
   local profile_path="$1" expected_bundle_id="$2" expected_team="$3" expected_cert_sha1="$4" expected_app_group="$5"
-  /usr/bin/python3 - "$profile_path" "$expected_bundle_id" "$expected_team" "$expected_cert_sha1" "$expected_app_group" <<'PY'
+  /opt/homebrew/bin/python3 - "$profile_path" "$expected_bundle_id" "$expected_team" "$expected_cert_sha1" "$expected_app_group" <<'PY'
 import datetime
 import hashlib
 import plistlib
@@ -1123,7 +1123,7 @@ resolve_provisioning_profile() {
     local matched_profile=""
     while IFS= read -r profile_candidate; do
       [[ -f "$profile_candidate" ]] || continue
-      if /usr/bin/python3 - "$profile_candidate" "$bundle_id" <<'PY' >/dev/null 2>&1
+      if /opt/homebrew/bin/python3 - "$profile_candidate" "$bundle_id" <<'PY' >/dev/null 2>&1
 import plistlib, sys
 from pathlib import Path
 c = Path(sys.argv[1]).read_bytes()
@@ -1181,7 +1181,7 @@ locate_and_validate_distribution_profiles() {
 
 ensure_required_app_group() {
   local plist="$1" group="$2"
-  /usr/bin/python3 - "$plist" "$group" <<'PY'
+  /opt/homebrew/bin/python3 - "$plist" "$group" <<'PY'
 import plistlib, sys
 from pathlib import Path
 plist_path, group = sys.argv[1], sys.argv[2]
@@ -1202,7 +1202,7 @@ PY
 
 assert_required_app_group() {
   local plist="$1" expected_group="$2"
-  /usr/bin/python3 - "$plist" "$expected_group" <<'PY'
+  /opt/homebrew/bin/python3 - "$plist" "$expected_group" <<'PY'
 import plistlib, sys
 from pathlib import Path
 plist_path, expected_group = sys.argv[1], sys.argv[2]
@@ -1220,7 +1220,7 @@ PY
 
 assert_no_disallowed_extension_entitlements() {
   local plist="$1"
-  /usr/bin/python3 - "$plist" <<'PY'
+  /opt/homebrew/bin/python3 - "$plist" <<'PY'
 import plistlib, sys
 from pathlib import Path
 plist_path = sys.argv[1]
@@ -1581,7 +1581,7 @@ main() {
   if (( prepare_only )) \
       && [[ "${GRADUS_RELEASE_BRIDGE_ACTIVE:-0}" != "1" ]] \
       && [[ -z "${HOME:-}" && -z "${USER:-}" && -z "${LOGNAME:-}" ]]; then
-    exec /usr/bin/python3 "$SCRIPT_DIR/release_prepare_bridge.py" --operation all
+    exec /opt/homebrew/bin/python3 "$SCRIPT_DIR/release_prepare_bridge.py" --operation all
   fi
   cd "$SCRIPT_DIR"
   local project_root evidence_path expected_mac_build expected_cloudkit_environment expected_project_digest
@@ -1791,7 +1791,7 @@ main() {
   GRADUS_WALKTHROUGH_PROJECT_PATH="$candidate_script_dir/Gradus.xcodeproj" \
     /bin/bash "$SCRIPT_DIR/scripts/capture-walkthrough.sh" --output-dir "$walkthrough_screenshots_path"
   echo "==> Generating candidate-current walkthrough"
-  PYTHONPATH="$SCRIPT_DIR" /usr/bin/python3 -m release_candidate.walkthrough \
+  PYTHONPATH="$SCRIPT_DIR" /opt/homebrew/bin/python3 -m release_candidate.walkthrough \
     --ledger "$candidate_ledger_path" --artifact "$IPA_PATH" \
     --source-revision "$source_revision" --screenshots "$walkthrough_screenshots_path" \
     --inventory-output "$walkthrough_inventory_path" --output "$walkthrough_path"
@@ -1836,7 +1836,7 @@ main() {
       "$candidate_workspace" "$IPA_PATH" 1
   fi
   candidate_receipt_path="${candidate_receipt_path:-$candidate_workspace/ios-artifact.json}"
-  /usr/bin/python3 - "$candidate_receipt_path" "$artifact_digest" "$baseline_source_digest" "$baseline_project_digest" <<'PY'
+  /opt/homebrew/bin/python3 - "$candidate_receipt_path" "$artifact_digest" "$baseline_source_digest" "$baseline_project_digest" <<'PY'
 import json
 import os
 import sys

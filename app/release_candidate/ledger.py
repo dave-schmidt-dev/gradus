@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 
 try:
     from enum import StrEnum
-except ImportError:  # pragma: no cover - macOS system Python 3.9 fallback
+except ImportError:  # pragma: no cover - compatibility fallback for Python < 3.11
     from enum import Enum
 
     class StrEnum(str, Enum):

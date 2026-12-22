@@ -494,7 +494,7 @@ if ((manifest_status != 0)); then
   sed -n '1,40p' "$TEST_ROOT/manifest.out" >&2
   exit 1
 fi
-/usr/bin/python3 - "$manifest" <<'PY'
+/opt/homebrew/bin/python3 - "$manifest" <<'PY'
 import json
 import re
 import sys

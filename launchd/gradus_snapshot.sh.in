@@ -116,7 +116,7 @@ if [[ -x "${BRIDGE}" ]]; then
   # Bounded anyway, since a hung bridge would wedge a 120s job: python enforces
   # the timeout and kills the child. Deliberately no new session, so the spawn
   # stays in the shape that works.
-  /usr/bin/python3 -c 'import subprocess,sys
+  /opt/homebrew/bin/python3 -c 'import subprocess,sys
 try:
     sys.exit(subprocess.call([sys.argv[1], "refresh", "--cache-directory", sys.argv[2]],
                              stdout=subprocess.DEVNULL,

@@ -741,14 +741,15 @@ SIM_DEVICETYPE_ID="com.apple.CoreSimulator.SimDeviceType.iPhone-16"
 IPAD_DEVICETYPE_ID="com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB"
 
 # Print a Python >= 3.11 for release_tools (receipts call it). The release
-# wrappers search the same way: macOS /usr/bin/python3 is 3.9.
+# wrappers resolve the same way: Homebrew Python at /opt/homebrew/bin/python3
+# first (3.14+), never macOS system Python 3.9.
 gate_release_python() {
   local candidate
   for candidate in \
     "${GRADUS_RELEASE_PYTHON:-}" \
+    /opt/homebrew/bin/python3 \
     python3 python3.13 python3.12 python3.11 \
-    /opt/homebrew/bin/python3 /usr/local/bin/python3 \
-    /usr/bin/python3; do
+    /usr/local/bin/python3; do
     [[ -n "$candidate" ]] || continue
     candidate="$(command -v "$candidate" 2>/dev/null)" || continue
     "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 11) else 1)' 2>/dev/null || continue

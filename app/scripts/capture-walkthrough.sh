@@ -181,7 +181,7 @@ run_bounded_capture() {
 executed_test_count() {
   local result_bundle="$1"
   xcrun xcresulttool get test-results summary --path "$result_bundle" --compact | \
-    /usr/bin/python3 -c '
+    /opt/homebrew/bin/python3 -c '
 import json, sys
 try:
     count = json.load(sys.stdin).get("totalTestCount")
@@ -300,7 +300,7 @@ run_route_capture() {
 }
 
 simulator_inventory="$(xcrun simctl list --json)" || fail "could not list available Simulator runtimes"
-create_spec="$(printf '%s' "$simulator_inventory" | /usr/bin/python3 -c '
+create_spec="$(printf '%s' "$simulator_inventory" | /opt/homebrew/bin/python3 -c '
 import json, re, sys
 data = json.load(sys.stdin)
 runtimes = [

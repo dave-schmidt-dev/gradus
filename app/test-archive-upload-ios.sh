@@ -568,7 +568,7 @@ set -e
   echo "FAIL: --prepare-only reached the upload transition, mktemp, xcrun, or the transport" >&2
   exit 1
 }
-PYTHONPATH="$SCRIPT_DIR" /usr/bin/python3 - "$behavior_ledger" <<'PY'
+PYTHONPATH="$SCRIPT_DIR" /opt/homebrew/bin/python3 - "$behavior_ledger" <<'PY'
 import sys
 from release_candidate.ledger import CandidateLedger, CandidateState
 
@@ -664,7 +664,7 @@ if grep -Fq fixture-api-key "$failure_diagnostic" \
   echo "FAIL: upload diagnostic transcript retained credential material" >&2
   exit 1
 fi
-/usr/bin/python3 - "$failure_workspace/upload-reconciliation.json" <<'PY'
+/opt/homebrew/bin/python3 - "$failure_workspace/upload-reconciliation.json" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -715,7 +715,7 @@ fi
 # End-to-end proof that the receipt writer's pattern still matches what the
 # transport actually prints. The old pattern accepted only hex-and-dash, so a
 # non-hex delivery id would have been dropped from the evidence in silence.
-/usr/bin/python3 - "$behavior_workspace/upload-delivery.json" <<'PY'
+/opt/homebrew/bin/python3 - "$behavior_workspace/upload-delivery.json" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -748,7 +748,7 @@ project_edit_line="$(awk '/bump_ios_build_number "\$NEXT_BUILD"/ {print NR; exit
 
 # Keep the coordinator's evidence refresh and failure ordering coupled to this
 # hermetic upload-boundary regression suite.
-/usr/bin/python3 "$SCRIPT_DIR/publish_evidence_source_contract.py"
+/opt/homebrew/bin/python3 "$SCRIPT_DIR/publish_evidence_source_contract.py"
 
 set +e
 missing_credentials_output="$(env -u HOME GRADUS_PRODUCER_EVIDENCE_PATH="$TEST_ROOT/matching.json" "$UPLOAD_SCRIPT" 2>&1)"
@@ -1013,7 +1013,7 @@ set -e
   echo "FAIL: interrupted upload did not exit through its handler (got $interrupt_exit)" >&2
   exit 1
 }
-/usr/bin/python3 - "$interrupt_root/upload-reconciliation.json" <<'PY'
+/opt/homebrew/bin/python3 - "$interrupt_root/upload-reconciliation.json" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -1115,7 +1115,7 @@ delivery_mode="$(/usr/bin/stat -f %Lp "$delivery_receipt")"
   echo "FAIL: delivery receipt mode is $delivery_mode, expected 600" >&2
   exit 1
 }
-/usr/bin/python3 - "$delivery_receipt" <<'PY' || exit 1
+/opt/homebrew/bin/python3 - "$delivery_receipt" <<'PY' || exit 1
 import json
 import sys
 
@@ -1175,7 +1175,7 @@ set -e
 
 # An ambiguous transport result is exactly the state that must NOT auto-adopt.
 undelivered_receipt="$delivery_root/undelivered.json"
-/usr/bin/python3 - "$delivery_receipt" "$undelivered_receipt" <<'PY'
+/opt/homebrew/bin/python3 - "$delivery_receipt" "$undelivered_receipt" <<'PY'
 import json
 import sys
 
@@ -1248,7 +1248,7 @@ create_test_profile() {
   local path="$1" bundle_id="${2:-com.zerodelta.gradus.ios}" team_id="${3:-4CJ49V6QHW}" cert_sha1="${4:-FD247ACDEBCD05C725AE29B40218FB0F57807A2C}"
   local app_group="${5:-group.com.zerodelta.gradus}" get_task_allow="${6:-false}" provisioned_devices="${7:-false}"
   local provisions_all_devices="${8:-false}" expired="${9:-false}"
-  /usr/bin/python3 - "$path" "$bundle_id" "$team_id" "$cert_sha1" "$app_group" "$get_task_allow" "$provisioned_devices" "$provisions_all_devices" "$expired" <<'PY'
+  /opt/homebrew/bin/python3 - "$path" "$bundle_id" "$team_id" "$cert_sha1" "$app_group" "$get_task_allow" "$provisioned_devices" "$provisions_all_devices" "$expired" <<'PY'
 import datetime
 import hashlib
 import plistlib

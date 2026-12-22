@@ -162,7 +162,7 @@ done
 
 printf '%s\n' "==> Verifying the relocated runtime carries its own TLS trust store"
 run_frozen "$TEST_ROOT/tls.out" --tls-trust-report
-/usr/bin/python3 - "$TEST_ROOT/tls.out" "$relocated_app" <<'PY'
+/opt/homebrew/bin/python3 - "$TEST_ROOT/tls.out" "$relocated_app" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -190,7 +190,7 @@ run_frozen "$TEST_ROOT/json.out" --json
 run_frozen "$TEST_ROOT/once.out" --once
 [[ -s "$TEST_ROOT/once.out" ]] || fail "--once produced no output"
 
-/usr/bin/python3 - "$TEST_ROOT/json.out" "$MANIFEST_PATH" "$APP_PATH" <<'PY'
+/opt/homebrew/bin/python3 - "$TEST_ROOT/json.out" "$MANIFEST_PATH" "$APP_PATH" <<'PY'
 from __future__ import annotations
 
 import hashlib
