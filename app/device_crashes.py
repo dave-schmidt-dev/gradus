@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Collect Gradus crash reports from paired iPhones and iPads.
 
-Reads `.ips` reports through `devicectl`, appends one JSON line per new incident
+Reads `.ips` reports through `devicectl` and appends one JSON line per new incident
 to ~/Library/Logs/homelab/gradus/device-crashes.log (the log is also the dedupe
-store), and raises one macOS notification per run. Only the product type is
-recorded: no device name, identifier, serial or user path.
+store). Only the product type is recorded: no device name, identifier, serial or
+user path. `install-ios-local.sh` runs it at each install; nothing runs it on a schedule.
 
     collect [--device ID] | since-install --device ID | mark-install --device ID
 
@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import fcntl
 import hashlib
 import itertools
 import json
@@ -24,20 +23,14 @@ import re
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 
 TIMEOUT_SECONDS = 60
 UNREACHABLE_CODES = {"1011": "not reachable", "10003": "locked"}
-LOOP_WINDOW = timedelta(minutes=60)
 BUNDLE_IDS = frozenset({"com.zerodelta.gradus.ios", "com.zerodelta.gradus.ios.widget"})
-NOTIFY_SCRIPT = (
-    "on run argv",
-    "display notification (item 1 of argv) with title (item 2 of argv)",
-    "end run",
-)
 _names = itertools.count()
 Runner = Callable[[list[str]], "subprocess.CompletedProcess[str]"]
 
@@ -62,7 +55,7 @@ class Device:
 
 @dataclass(frozen=True)
 class Paths:
-    """The crash log and the state directory (install times, lock file)."""
+    """The crash log and the state directory (install times)."""
 
     log: Path = Path.home() / "Library/Logs/homelab/gradus/device-crashes.log"
     state_dir: Path = Path(__file__).resolve().parents[1] / ".state"
@@ -73,21 +66,6 @@ def run_command(argv: list[str], timeout: float = TIMEOUT_SECONDS):
     return subprocess.run(
         argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout, check=False
     )
-
-
-@contextlib.contextmanager
-def _try_lock(path: Path) -> Iterator[bool]:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            yield False
-        else:
-            yield True
-    finally:
-        os.close(fd)
 
 
 def _xcrun(runner: Runner, *args: str) -> None:
@@ -234,52 +212,15 @@ def _crash_time(record: dict) -> datetime | None:
         return None
 
 
-def _is_loop(moments: list[tuple[datetime, bool]]) -> bool:
-    """True when 3 crashes fall within 60 minutes and at least one is new."""
-    moments = sorted(moments)
-    for group in zip(moments, moments[1:], moments[2:], strict=False):
-        if group[2][0] - group[0][0] <= LOOP_WINDOW and any(new for _, new in group):
-            return True
-    return False
-
-
-def notification_text(new: list[dict], history: list[dict]) -> str:
-    """`Gradus crashed N times on iPhone`, plus `(crash loop)` when it applies."""
-    parts = []
-    for family in ("iPhone", "iPad"):
-        fresh = {r["incident_id"] for r in new if _family(r["device"]) == family}
-        past = [r for r in history if _family(r.get("device")) == family and _crash_time(r)]
-        loop = _is_loop([(_crash_time(r), r["incident_id"] in fresh) for r in past])
-        if fresh:
-            noun = "time" if len(fresh) == 1 else "times"
-            parts.append(f"{len(fresh)} {noun} on {family}{' (crash loop)' if loop else ''}")
-    return "Gradus crashed " + ", ".join(parts)
-
-
-def notify(runner: Runner, message: str) -> None:
-    """Best effort: a failed notification never loses the log or fails the run."""
-    argv = ["/usr/bin/osascript", *(a for line in NOTIFY_SCRIPT for a in ("-e", line))]
-    try:
-        if runner([*argv, message, "Gradus"]).returncode == 0:
-            return
-    except (subprocess.TimeoutExpired, OSError):
-        pass
-    print("warning: could not raise the macOS notification", file=sys.stderr)
-
-
 def _collect_device(
     runner: Runner,
     workdir: Path,
     device: Device,
     seen: set[str],
-    new: list[dict],
     paths: Paths,
     now: datetime,
 ) -> bool:
-    """Log one device's new crashes and add them to `new`; returns True on an error.
-
-    `new` belongs to the caller so crashes logged before a device drops off still notify.
-    """
+    """Log one device's new crashes; returns True on an error."""
     failed = False
     base = ("--device", device.identifier, "--domain-type", "systemCrashLogs")
     for relative in _devicectl_json(
@@ -299,43 +240,35 @@ def _collect_device(
         if record is not None and record["incident_id"] not in seen:
             seen.add(record["incident_id"])
             append_log(paths.log, record)
-            new.append(record)
     return failed
 
 
 def collect(device_id: str | None, runner: Runner, paths: Paths, now: datetime) -> int:
-    """Collect, log and notify. Exit 1 only for unparsable data or failed commands."""
-    with _try_lock(paths.state_dir / "device-crashes.lock") as acquired:
-        if not acquired:
-            print("another collect run is in progress; skipping")
-            return 0
-        failed = False
-        new: list[dict] = []
-        seen = {str(r["incident_id"]) for r in read_log(paths.log)}
-        with tempfile.TemporaryDirectory(prefix="gradus-crashes-") as tmp:
+    """Collect and log. Exit 1 only for unparsable data or failed commands."""
+    failed = False
+    seen = {str(r["incident_id"]) for r in read_log(paths.log)}
+    with tempfile.TemporaryDirectory(prefix="gradus-crashes-") as tmp:
+        try:
+            devices = _devicectl_json(runner, Path(tmp), ("list", "devices"), _devices)
+        except CrashError as error:
+            print(f"device list failed: {error}", file=sys.stderr)
+            return 1
+        devices = [d for d in devices if device_id in (None, d.identifier)]
+        if not devices and device_id is not None:
+            print("the requested device is not in the device list", file=sys.stderr)
+            return 1
+        for device in devices:
+            family = _family(device.product_type)
             try:
-                devices = _devicectl_json(runner, Path(tmp), ("list", "devices"), _devices)
+                bad = _collect_device(runner, Path(tmp), device, seen, paths, now)
+            except Unreachable as error:
+                print(f"{family} unreachable: {error}", file=sys.stderr)
             except CrashError as error:
-                print(f"device list failed: {error}", file=sys.stderr)
-                return 1
-            devices = [d for d in devices if device_id in (None, d.identifier)]
-            if not devices and device_id is not None:
-                print("the requested device is not in the device list", file=sys.stderr)
-                return 1
-            for device in devices:
-                family = _family(device.product_type)
-                try:
-                    bad = _collect_device(runner, Path(tmp), device, seen, new, paths, now)
-                except Unreachable as error:
-                    print(f"{family} unreachable: {error}", file=sys.stderr)
-                except CrashError as error:
-                    print(f"{family}: {error}", file=sys.stderr)
-                    failed = True
-                else:
-                    failed = failed or bad
-        if new:
-            notify(runner, notification_text(new, read_log(paths.log)))
-        return 1 if failed else 0
+                print(f"{family}: {error}", file=sys.stderr)
+                failed = True
+            else:
+                failed = failed or bad
+    return 1 if failed else 0
 
 
 def _install_times(paths: Paths) -> dict[str, str]:

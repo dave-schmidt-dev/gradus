@@ -1,8 +1,7 @@
-"""Behavior tests for app/device_crashes.py. devicectl and osascript are faked."""
+"""Behavior tests for app/device_crashes.py. devicectl is faked."""
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import stat
@@ -74,14 +73,13 @@ LOCKED = (
 
 
 class FakeSystem:
-    """Stands in for xcrun devicectl and osascript behind the injectable runner."""
+    """Stands in for xcrun devicectl behind the injectable runner."""
 
     def __init__(self) -> None:
         self.devices = [device_entry(PHONE, PHONE_NAME, "iPhone17,1")]
         self.files: dict[str, dict[str, str]] = {PHONE: {}}
         self.bug_types: dict[str, str] = {}
         self.fail: dict[str, object] = {}
-        self.notify_result: object = 0
         self.list_text: str | None = None
         self.calls: list[list[str]] = []
         self.workdirs: list[Path] = []
@@ -91,10 +89,6 @@ class FakeSystem:
 
     def __call__(self, argv: list[str]) -> subprocess.CompletedProcess[str]:
         self.calls.append(argv)
-        if argv[0] == "/usr/bin/osascript":
-            if isinstance(self.notify_result, Exception):
-                raise self.notify_result
-            return subprocess.CompletedProcess(argv, self.notify_result, "", "")
         args = argv[2:]
         if "--json-output" in args:
             out = Path(args[args.index("--json-output") + 1])
@@ -126,9 +120,6 @@ class FakeSystem:
             Path(args[args.index("--destination") + 1]).write_text(self.files[device][source])
         return subprocess.CompletedProcess(argv, 0, "", "")
 
-    def notifications(self) -> list[list[str]]:
-        return [c for c in self.calls if c[0] == "/usr/bin/osascript"]
-
 
 @pytest.fixture
 def system() -> FakeSystem:
@@ -150,7 +141,7 @@ def log_records(paths: dc.Paths) -> list[dict]:
     return [json.loads(line) for line in paths.log.read_text().splitlines()]
 
 
-def test_collect_logs_a_crash_and_notifies_once(system, paths, capsys):
+def test_collect_logs_a_crash(system, paths, capsys):
     system.add("Gradus-2026-12-20-141503.ips", make_report())
     assert run(system, paths) == 0
     [record] = log_records(paths)
@@ -177,8 +168,6 @@ def test_collect_logs_a_crash_and_notifies_once(system, paths, capsys):
         ],
     }
     assert stat.S_IMODE(paths.log.stat().st_mode) == 0o600
-    [call] = system.notifications()
-    assert call[-2:] == ["Gradus crashed 1 time on iPhone", "Gradus"]
     assert capsys.readouterr().err == ""
 
 
@@ -204,7 +193,6 @@ def test_same_incident_in_root_and_retired_is_logged_once(system, paths):
     system.add("Retired/Gradus-renamed.ips", make_report("SAME"))
     run(system, paths)
     assert [r["incident_id"] for r in log_records(paths)] == ["SAME"]
-    assert system.notifications()[0][-2] == "Gradus crashed 1 time on iPhone"
 
 
 def test_dedupe_across_runs_uses_the_log(system, paths):
@@ -213,13 +201,8 @@ def test_dedupe_across_runs_uses_the_log(system, paths):
     system.add("Gradus-2.ips", make_report("TWO", at(5)))
     run(system, paths)
     assert [r["incident_id"] for r in log_records(paths)] == ["ONE", "TWO"]
-    assert [c[-2] for c in system.notifications()] == [
-        "Gradus crashed 1 time on iPhone",
-        "Gradus crashed 1 time on iPhone",
-    ]
     run(system, paths)
     assert len(log_records(paths)) == 2
-    assert len(system.notifications()) == 2
 
 
 def test_other_apps_and_other_bug_types_are_ignored(system, paths):
@@ -229,66 +212,6 @@ def test_other_apps_and_other_bug_types_are_ignored(system, paths):
     system.add("Gradus-3.ips", make_report("Z"))
     assert run(system, paths) == 0
     assert log_records(paths) == []
-    assert system.notifications() == []
-
-
-def test_three_crashes_within_an_hour_is_a_crash_loop(system, paths):
-    for index, minute in enumerate((0, 20, 59)):
-        system.add(f"Gradus-{index}.ips", make_report(f"L{index}", at(minute)))
-    run(system, paths)
-    assert system.notifications()[0][-2] == "Gradus crashed 3 times on iPhone (crash loop)"
-
-
-def test_slow_crashes_are_not_a_crash_loop(system, paths):
-    for index, minute in enumerate((0, 61, 122)):
-        system.add(f"Gradus-{index}.ips", make_report(f"S{index}", at(minute)))
-    run(system, paths)
-    assert system.notifications()[0][-2] == "Gradus crashed 3 times on iPhone"
-
-
-def test_a_loop_is_recognised_across_runs(system, paths):
-    system.add("Gradus-0.ips", make_report("R0", at(0)))
-    system.add("Gradus-1.ips", make_report("R1", at(10)))
-    run(system, paths)
-    system.add("Gradus-2.ips", make_report("R2", at(20)))
-    run(system, paths)
-    assert system.notifications()[-1][-2] == "Gradus crashed 1 time on iPhone (crash loop)"
-
-
-def test_ipad_wording(system, paths):
-    system.devices = [device_entry(PAD, "Synthetic Pad", "iPad16,3")]
-    system.add("Gradus-1.ips", make_report("P1"), PAD)
-    system.add("Gradus-2.ips", make_report("P2", at(1)), PAD)
-    run(system, paths)
-    assert system.notifications()[0][-2] == "Gradus crashed 2 times on iPad"
-
-
-def test_one_notification_per_run_for_two_devices(system, paths):
-    system.devices.append(device_entry(PAD, "Synthetic Pad", "iPad16,3"))
-    system.add("Gradus-1.ips", make_report("D1"))
-    system.add("Gradus-2.ips", make_report("D2", at(1)), PAD)
-    run(system, paths)
-    [call] = system.notifications()
-    assert call[-2] == "Gradus crashed 1 time on iPhone, 1 time on iPad"
-
-
-def test_notification_passes_strings_through_argv_not_the_script(system, paths):
-    system.add("Gradus-1.ips", make_report())
-    run(system, paths)
-    [call] = system.notifications()
-    scripts = [call[i + 1] for i, part in enumerate(call) if part == "-e"]
-    assert scripts[0] == "on run argv"
-    assert not any("Gradus crashed" in line for line in scripts)
-    assert call[-2] == "Gradus crashed 1 time on iPhone"
-
-
-@pytest.mark.parametrize("result", [1, OSError("no osascript"), subprocess.TimeoutExpired("x", 60)])
-def test_notification_failure_keeps_the_log_and_exit_zero(system, paths, capsys, result):
-    system.notify_result = result
-    system.add("Gradus-1.ips", make_report())
-    assert run(system, paths) == 0
-    assert len(log_records(paths)) == 1
-    assert "notification" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("failure", [UNREACHABLE, LOCKED, subprocess.TimeoutExpired("x", 60)])
@@ -311,13 +234,12 @@ def test_unreachable_device_does_not_stop_the_others(system, paths):
     assert [r["incident_id"] for r in log_records(paths)] == ["OK"]
 
 
-def test_a_device_that_drops_off_midway_still_notifies_for_logged_crashes(system, paths):
+def test_a_device_that_drops_off_midway_keeps_the_logged_crashes(system, paths):
     system.add("Gradus-1.ips", make_report("ONE"))
     system.add("Gradus-2.ips", make_report("TWO"))
     system.fail["Gradus-2.ips"] = UNREACHABLE
     assert run(system, paths) == 0
     assert [r["incident_id"] for r in log_records(paths)] == ["ONE"]
-    assert system.notifications()[0][-2] == "Gradus crashed 1 time on iPhone"
 
 
 def test_a_failed_query_reports_only_the_error_codes(system, paths, capsys):
@@ -367,7 +289,6 @@ def test_a_malformed_report_is_reported_and_the_rest_still_logged(system, paths,
     assert run(system, paths) == 1
     assert [r["incident_id"] for r in log_records(paths)] == ["GOOD"]
     assert capsys.readouterr().err.count("cannot parse a crash report") == 2
-    assert len(system.notifications()) == 1
 
 
 def test_an_unparsable_device_list_exits_one(system, paths, capsys):
@@ -400,17 +321,6 @@ def test_run_command_kills_a_process_that_outlives_the_timeout():
         dc.run_command(["sleep", "30"], timeout=0.3)
     assert time.monotonic() - started < 10
     assert dc.run_command.__defaults__ == (60,)
-
-
-def test_an_overlapping_run_exits_zero_with_one_line(system, paths, capsys):
-    paths.state_dir.mkdir(parents=True)
-    with open(paths.state_dir / "device-crashes.lock", "w") as held:
-        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert run(system, paths) == 0
-    assert len(capsys.readouterr().out.splitlines()) == 1
-    assert system.calls == []
-    assert run(system, paths) == 0
-    assert system.calls
 
 
 def test_since_install_before_and_after_mark_install(system, paths, capsys):

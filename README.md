@@ -751,27 +751,23 @@ It exports with Developer ID rather than development signing on purpose: the ins
 
 ### Device crash reports
 
-The iOS app once crash-looped 32 times over 40 hours unnoticed, so `app/device_crashes.py`
-(stdlib only, Python 3.14) reads Gradus crash reports from every paired physical iPhone and
+`app/device_crashes.py` (stdlib only, Python 3.14) reads Gradus crash reports from every paired physical iPhone and
 iPad through `devicectl`. It appends one JSON line per new crash (`incident_id`,
 `crashed_at`, `bundle_id`, `version`, `build`, product type, OS, exception, termination, up to
 8 faulting-thread frames) to `~/Library/Logs/homelab/gradus/device-crashes.log` (mode 0600; the
-log is also the dedupe store) and raises one macOS notification per run, marked
-`(crash loop)` when 3 or more happen within 60 minutes. Device names, identifiers, serials and
+log is also the dedupe store). Nothing runs it on a schedule. Device names, identifiers, serials and
 user paths are never logged. A device that is asleep or unreachable is one stderr line, not a
 failure; the exit status is 1 only when a device list or report cannot be parsed.
 
 ```bash
-python3 app/device_crashes.py collect [--device <id>]   # log new crashes and notify
+python3 app/device_crashes.py collect [--device <id>]   # log new crashes
 python3 app/device_crashes.py since-install --device <id>
 python3 app/device_crashes.py mark-install --device <id>  # state in .state/device-installs.json
-launchd/install-device-crashes.sh                        # every 10 minutes; `uninstall` removes it
 ```
 
 `install-ios-local.sh` runs `collect` and `since-install` before installing, so the previous
 build's crashes print first, and `mark-install` after a successful install. A collector failure
-only prints a warning. The agent runs `/opt/homebrew/bin/python3` (`GRADUS_PYTHON_PATH`
-overrides it) and never runs at load.
+only prints a warning.
 
 ### Notarizing Gradus
 
