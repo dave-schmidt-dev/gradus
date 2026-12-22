@@ -99,6 +99,9 @@ def isolated_gate_env(tmp_path: Path) -> dict[str, Any]:
     repo = tmp_path / "repo"
     repo.mkdir()
     git_env = os.environ.copy()
+    # A real push runs this suite with its own ref and overrides exported.
+    for inherited in ("PRE_COMMIT_FROM_REF", "PRE_COMMIT_TO_REF", "GRADUS_GATE_ALLOW_DIRTY"):
+        git_env.pop(inherited, None)
     git_env["GIT_CONFIG_GLOBAL"] = "/dev/null"
 
     subprocess.run(
