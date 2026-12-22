@@ -1,0 +1,134 @@
+{"app_name":"Gradus","timestamp":"2026-12-20 14:15:03.00 -0500","app_version":"1.8.3","slice_uuid":"00000000-0000-4000-8000-000000000001","build_version":"24","platform":2,"bundleID":"com.zerodelta.gradus.ios","share_with_app_devs":0,"is_first_party":0,"bug_type":"309","os_version":"iPhone OS 26.1 (23B85)","roots_installed":0,"incident_id":"00000000-AAAA-4000-8000-000000000001","name":"Gradus","crashReporterKey":"SYNTHETIC-CRASH-REPORTER-KEY"}
+{
+  "uptime": 120000,
+  "procLaunch": "2026-12-20 14:15:00.00 -0500",
+  "procRole": "Foreground",
+  "version": 2,
+  "userID": 501,
+  "deployVersion": 210,
+  "modelCode": "iPhone17,1",
+  "procStartAbsTime": 1,
+  "coalitionID": 1,
+  "osVersion": {
+    "train": "iPhone OS 26.1",
+    "build": "23B85",
+    "releaseType": "User"
+  },
+  "captureTime": "2026-12-20 14:15:03.5 -0500",
+  "incident": "00000000-AAAA-4000-8000-000000000001",
+  "pid": 4242,
+  "procName": "Gradus",
+  "procPath": "/private/var/containers/Bundle/Application/00000000-0000-4000-8000-0000000000AA/Gradus.app/Gradus",
+  "bundleInfo": {
+    "CFBundleShortVersionString": "1.8.3",
+    "CFBundleVersion": "24",
+    "CFBundleIdentifier": "com.zerodelta.gradus.ios"
+  },
+  "exception": {
+    "codes": "0x0000000000000001, 0x0000000000000000",
+    "rawCodes": [
+      1,
+      0
+    ],
+    "type": "EXC_BREAKPOINT",
+    "signal": "SIGTRAP"
+  },
+  "termination": {
+    "flags": 0,
+    "code": 5,
+    "namespace": "SIGNAL",
+    "indicator": "Trace/BPT trap: 5",
+    "byProc": "exc handler",
+    "byPid": 4242
+  },
+  "faultingThread": 1,
+  "threads": [
+    {
+      "id": 1,
+      "queue": "com.apple.main-thread",
+      "frames": [
+        {
+          "imageOffset": 10,
+          "imageIndex": 0,
+          "symbol": "mach_msg2_trap"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "triggered": true,
+      "name": "synthetic-worker",
+      "frames": [
+        {
+          "imageOffset": 4096,
+          "imageIndex": 0,
+          "symbol": "closure #1 in SnapshotStore.refresh()"
+        },
+        {
+          "imageOffset": 4097,
+          "imageIndex": 1,
+          "symbol": "SnapshotStore.refresh()"
+        },
+        {
+          "imageOffset": 4098,
+          "imageIndex": 0,
+          "symbol": "static GradusApp.$main()"
+        },
+        {
+          "imageOffset": 4099,
+          "imageIndex": 1
+        },
+        {
+          "imageOffset": 4100,
+          "imageIndex": 0,
+          "symbol": "main"
+        },
+        {
+          "imageOffset": 4101,
+          "imageIndex": 1,
+          "symbol": "start"
+        },
+        {
+          "imageOffset": 4102,
+          "imageIndex": 0,
+          "symbol": "frame_six"
+        },
+        {
+          "imageOffset": 4103,
+          "imageIndex": 1,
+          "symbol": "frame_seven"
+        },
+        {
+          "imageOffset": 4104,
+          "imageIndex": 0,
+          "symbol": "frame_eight_dropped"
+        },
+        {
+          "imageOffset": 4105,
+          "imageIndex": 1,
+          "symbol": "frame_nine_dropped"
+        }
+      ]
+    }
+  ],
+  "usedImages": [
+    {
+      "source": "P",
+      "arch": "arm64",
+      "base": 0,
+      "size": 16384,
+      "uuid": "00000000-0000-4000-8000-0000000000BB",
+      "path": "/private/var/containers/Bundle/Application/00000000-0000-4000-8000-0000000000AA/Gradus.app/Gradus",
+      "name": "Gradus"
+    },
+    {
+      "source": "P",
+      "arch": "arm64e",
+      "base": 0,
+      "size": 16384,
+      "uuid": "00000000-0000-4000-8000-0000000000CC",
+      "path": "/usr/lib/system/libsystem_kernel.dylib",
+      "name": "libsystem_kernel.dylib"
+    }
+  ]
+}

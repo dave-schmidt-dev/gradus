@@ -204,6 +204,7 @@ cat >"$FAKE_BIN/xcrun" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 printf '%s\n' "$*" >>"$STATE/xcrun.calls"
+printf 'xcrun %s\n' "$*" >>"$STATE/events"
 case "$*" in
   *"device install app"*)
     if [[ "$(cat "$STATE/install_fails" 2>/dev/null || true)" == "1" ]]; then
@@ -221,11 +222,31 @@ case "$*" in
 esac
 EOF
 
+# Stands in for the Python that runs device_crashes.py. It records its arguments
+# and the XCRUN it was handed, prints a canned since-install line, and fails on demand.
+cat >"$FAKE_BIN/crash-python" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >>"$STATE/crash.calls"
+printf 'crash %s\n' "${2:-}" >>"$STATE/events"
+printf 'XCRUN=%s\n' "${XCRUN:-}" >>"$STATE/crash.env"
+if [[ "$(cat "$STATE/crash_fails" 2>/dev/null || true)" == "1" ]]; then
+  echo "fake device_crashes: boom" >&2
+  exit 1
+fi
+if [[ "${2:-}" == "since-install" ]]; then
+  echo "2 crashes since the last install (latest 2026-12-20T19:15:03Z, EXC_BREAKPOINT (SIGTRAP))."
+fi
+EOF
+
 chmod +x "$FAKE_BIN"/*
 
 run_install() {
-  rm -f "$STATE/xcodebuild.args" "$STATE/xcrun.calls"
+  rm -f "$STATE/xcodebuild.args" "$STATE/xcrun.calls" "$STATE/crash.calls" \
+    "$STATE/crash.env" "$STATE/events"
   env PATH="$FAKE_BIN:$PATH" STATE="$STATE" \
+    GRADUS_CRASH_PYTHON="${CRASH_PYTHON_OVERRIDE:-$FAKE_BIN/crash-python}" \
+    GRADUS_DEVICE_CRASHES="$SCRIPT_DIR/device_crashes.py" \
     XCODEBUILD="$FAKE_BIN/xcodebuild" \
     XCRUN="$FAKE_BIN/xcrun" \
     CODESIGN="$FAKE_BIN/codesign" \
@@ -467,5 +488,65 @@ reset_state
 run_install --list >/dev/null 2>&1 || fail "--list failed"
 grep -q "list devices" "$STATE/xcrun.calls" || fail "--list did not list devices"
 pass "--list lists devices"
+
+# --- Crash reports: collected before the install, install time marked after ---
+event_line() { grep -n -m1 -- "$1" "$STATE/events" | cut -d: -f1; }
+
+reset_state
+output="$(run_install --device TESTDEVICE 2>&1)" || fail "clean run failed: $output"
+grep -q " collect --device TESTDEVICE$" "$STATE/crash.calls" || fail "collect was not called"
+grep -q " since-install --device TESTDEVICE$" "$STATE/crash.calls" ||
+  fail "since-install was not called"
+grep -q " mark-install --device TESTDEVICE$" "$STATE/crash.calls" || fail "mark-install was not called"
+grep -q "2 crashes since the last install" <<<"$output" ||
+  fail "the previous build's crashes were not printed: $output"
+grep -q "^XCRUN=$FAKE_BIN/xcrun$" "$STATE/crash.env" ||
+  fail "the collector was not given the XCRUN override"
+install_line="$(event_line "xcrun devicectl device install app")"
+[[ "$(event_line "crash collect")" -lt "$install_line" ]] || fail "collect ran after the install"
+[[ "$(event_line "crash since-install")" -lt "$install_line" ]] ||
+  fail "since-install ran after the install"
+[[ "$(event_line "crash mark-install")" -gt "$install_line" ]] ||
+  fail "mark-install ran before the install"
+pass "collects and reports before the install and marks it afterwards"
+
+reset_state
+run_install --device TESTDEVICE --no-launch >/dev/null 2>&1 || fail "--no-launch run failed"
+grep -q " mark-install" "$STATE/crash.calls" || fail "--no-launch skipped mark-install"
+pass "--no-launch still marks the install"
+
+reset_state
+write_state crash_fails "1"
+output="$(run_install --device TESTDEVICE 2>&1)" ||
+  fail "a collector failure blocked the install: $output"
+grep -q "WARNING: device_crashes.py collect failed" <<<"$output" ||
+  fail "no collector warning: $output"
+grep -q "device install app" "$STATE/xcrun.calls" || fail "install skipped after a collector failure"
+grep -q "device process launch" "$STATE/xcrun.calls" || fail "launch skipped after a collector failure"
+pass "a collector failure warns and never blocks the install"
+
+reset_state
+output="$(CRASH_PYTHON_OVERRIDE="$TEST_ROOT/no-such-python" run_install --device TESTDEVICE 2>&1)" ||
+  fail "a missing collector interpreter blocked the install: $output"
+grep -q "WARNING" <<<"$output" || fail "a missing interpreter was not reported: $output"
+pass "a missing collector interpreter warns and never blocks the install"
+
+reset_state
+write_state install_fails "1"
+if run_install --device TESTDEVICE >/dev/null 2>&1; then
+  fail "a failed install was reported as success"
+fi
+if grep -q "mark-install" "$STATE/crash.calls"; then
+  fail "marked an install that failed"
+fi
+grep -q " collect" "$STATE/crash.calls" || fail "crashes were not collected before the failed install"
+pass "a failed install is never marked"
+
+reset_state
+run_install --device TESTDEVICE --dry-run >/dev/null 2>&1 || fail "dry run failed"
+[[ ! -e "$STATE/crash.calls" ]] || fail "--dry-run touched crash reports: $(cat "$STATE/crash.calls")"
+run_install --list >/dev/null 2>&1 || fail "--list failed"
+[[ ! -e "$STATE/crash.calls" ]] || fail "--list touched crash reports"
+pass "--dry-run and --list skip crash reports entirely"
 
 echo "PASS: install-ios-local.sh behavior tests"

@@ -38,6 +38,10 @@ Planned as 1.11.0.
 
 ### Added
 
+- `app/device_crashes.py` collects Gradus crash reports from paired iPhones and iPads into
+  `~/Library/Logs/homelab/gradus/device-crashes.log`, with one notification per run and a
+  `(crash loop)` marker. `launchd/install-device-crashes.sh` installs it as a 10-minute agent,
+  and `install-ios-local.sh` prints the previous build's crashes before each install.
 - Mac and iPhone/iPad offer separate opt-in local alerts for new Codex banked
   reset credits and usage-window refills. Claude banked-credit arrival remains
   unavailable; mobile alerts may wait until Gradus opens and CloudKit syncs.

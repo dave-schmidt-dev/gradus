@@ -54,6 +54,12 @@
 #   XCRUN                    path to xcrun
 #   CODESIGN                 path to codesign
 #   XCODEGEN                 path to xcodegen
+#   GRADUS_CRASH_PYTHON      Python for device_crashes.py (default /opt/homebrew/bin/python3)
+#   GRADUS_DEVICE_CRASHES    path to device_crashes.py
+#
+# Before installing, the previous build's crash reports are collected and the
+# crashes since the last install are printed; after a successful install the
+# install time is recorded. None of that can block or fail an install.
 set -euo pipefail
 
 unset HISTFILE
@@ -75,6 +81,8 @@ XCODEBUILD="${XCODEBUILD:-xcodebuild}"
 XCRUN="${XCRUN:-xcrun}"
 CODESIGN="${CODESIGN:-codesign}"
 XCODEGEN="${XCODEGEN:-xcodegen}"
+CRASH_PYTHON="${GRADUS_CRASH_PYTHON:-/opt/homebrew/bin/python3}"
+DEVICE_CRASHES="${GRADUS_DEVICE_CRASHES:-$SCRIPT_DIR/device_crashes.py}"
 CONFIGURATION="${GRADUS_IOS_CONFIGURATION:-Debug}"
 DERIVED_DATA="${GRADUS_IOS_DERIVED_DATA:-${TMPDIR:-/tmp}}"
 DERIVED_DATA="${GRADUS_IOS_DERIVED_DATA:-${DERIVED_DATA%/}/gradus-ios-device}"
@@ -87,6 +95,12 @@ LIST_ONLY=0
 die() {
   echo "FAIL: $*" >&2
   exit 1
+}
+
+# Crash bookkeeping is advisory: a collector failure warns and the install goes on.
+device_crashes() {
+  XCRUN="$XCRUN" "$CRASH_PYTHON" "$DEVICE_CRASHES" "$@" --device "$DEVICE" ||
+    echo "WARNING: device_crashes.py $1 failed (exit $?); continuing" >&2
 }
 
 while [[ $# -gt 0 ]]; do
@@ -233,10 +247,15 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
+echo "==> Collecting crash reports from the previous build on $DEVICE"
+device_crashes collect
+device_crashes since-install
+
 echo "==> Installing to $DEVICE"
 if ! "$XCRUN" devicectl device install app --device "$DEVICE" "$APP"; then
   die "install failed (a device connected over localNetwork can report the developer disk image as locked while unlocked; check ddiServicesAvailable and try a cable)"
 fi
+device_crashes mark-install
 
 if [[ "$LAUNCH" -eq 0 ]]; then
   echo "==> Installed; not launching"
