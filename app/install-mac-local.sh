@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
 # Archives, exports, signs, verifies, installs and relaunches Gradus in /Applications.
 #
-# This is the local-install counterpart to notarize-mac.sh, which covers the
-# *distribution* path. Local installs need no notarization: Gatekeeper only
-# enforces it on quarantined files, and a bundle built here never carries
-# com.apple.quarantine. What they do need is the same post-signing extended
-# attribute strip, and one more of them than the notary path needs.
+# This is the local-install path. Local installs need no notarization:
+# Gatekeeper only enforces it on quarantined files, and a bundle built here
+# never carries com.apple.quarantine. What they do need is the same post-signing
+# extended attribute strip, and one more of them than a quarantined path needs.
 #
 # ## Why this script exists
 #

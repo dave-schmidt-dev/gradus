@@ -27,7 +27,7 @@ private func appSourceRoot(filePath: String = #filePath) -> URL {
 
 private func isProductionSource(_ url: URL) -> Bool {
     let excludedDirectories: Set = [
-        ".build", "build", "DerivedData", "release_candidate", "Pods", "Carthage"
+        ".build", "build", "DerivedData", "Pods", "Carthage"
     ]
     for component in url.pathComponents {
         if excludedDirectories.contains(component) {

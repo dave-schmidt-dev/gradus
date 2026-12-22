@@ -55,7 +55,7 @@ private let declaringFileName = "CloudKitMapping.swift"
 private func isProductionSource(_ url: URL) -> Bool {
     let components = url.pathComponents
     let excludedDirectories: Set = [
-        ".build", "build", "DerivedData", "release_candidate", "Pods", "Carthage"
+        ".build", "build", "DerivedData", "Pods", "Carthage"
     ]
     for component in components {
         if excludedDirectories.contains(component) {

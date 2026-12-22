@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
 # Builds Gradus for a physical iOS device, installs it, and launches it.
 #
-# This is the iOS counterpart to install-mac-local.sh, and the local-install
-# alternative to archive-upload-ios.sh: no App Store Connect, no TestFlight, no
-# Apple-side mutation beyond whatever automatic signing does to keep the
-# development profile current.
+# This is the iOS counterpart to install-mac-local.sh, the local-install
+# path: no App Store Connect, no TestFlight, no Apple-side mutation beyond
+# whatever automatic signing does to keep the development profile current.
 #
 # ## The check that earns this script its existence
 #
@@ -141,8 +140,8 @@ fi
 
 APP="$DERIVED_DATA/Build/Products/$CONFIGURATION-iphoneos/$SCHEME.app"
 
-# Every sibling build script regenerates first (install-mac-local.sh,
-# notarize-mac.sh, archive-upload-ios.sh). Skipping it here would let a tree
+# Every sibling build script regenerates first (install-mac-local.sh and the
+# release scripts). Skipping it here would let a tree
 # whose project.yml is ahead of the generated files build stale -- which is
 # precisely how the CloudKit pin went missing in the first place.
 echo "==> Regenerating Xcode project from project.yml"

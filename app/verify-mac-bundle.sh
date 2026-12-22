@@ -43,8 +43,8 @@
 #   UNIVERSAL_SUBPATH          default Contents/Helpers/GradusRuntime.app
 #   REQUIRE_TIMESTAMP          default 1
 #   REQUIRE_GATEKEEPER         default 0 (an un-notarized bundle is rejected by
-#                              spctl by design; notarize-mac.sh runs that check
-#                              after stapling, where it means something)
+#                              spctl by design, so this check needs an explicit
+#                              opt-in after stapling, where it means something)
 #   SOURCE_REVISION            recorded in the manifest when set
 set -euo pipefail
 

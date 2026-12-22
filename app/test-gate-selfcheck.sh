@@ -186,48 +186,6 @@ if command -v lsof >/dev/null 2>&1; then
   export TMPDIR
 fi
 
-capture_script="$SCRIPT_DIR/scripts/capture-walkthrough.sh"
-capture_sweep_definition="$(sed -n '/^sweep_stale_walkthrough_directories() {/,/^}/p' "$capture_script")"
-[[ -n "$capture_sweep_definition" ]] || fail "walkthrough stale-sweep helper is missing"
-eval "$capture_sweep_definition"
-status() { printf '==> %s\n' "$*" >&2; }
-if command -v lsof >/dev/null 2>&1; then
-  walkthrough_tmp="$diagnostic_test_root/walkthrough-sweep"
-  walkthrough_stale="$walkthrough_tmp/gradus-walkthrough.stale"
-  walkthrough_recent="$walkthrough_tmp/gradus-walkthrough.recent"
-  walkthrough_open="$walkthrough_tmp/gradus-walkthrough.open"
-  mkdir -p "$walkthrough_stale/nested" "$walkthrough_recent/nested" "$walkthrough_open/nested"
-  : >"$walkthrough_stale/nested/old.db"
-  : >"$walkthrough_recent/nested/old.db"
-  : >"$walkthrough_open/nested/open.db"
-  age_test_tree "$walkthrough_stale"
-  age_test_tree "$walkthrough_recent"
-  age_test_tree "$walkthrough_open"
-  : >"$walkthrough_recent/nested/recent.db"
-  exec 18<"$walkthrough_open/nested/open.db"
-  prior_tmpdir="$TMPDIR"
-  TMPDIR="$walkthrough_tmp"
-  export TMPDIR
-  sweep_stale_walkthrough_directories
-  [[ ! -e "$walkthrough_stale" ]] || fail "walkthrough kept stale temp output"
-  [[ -d "$walkthrough_recent" ]] || fail "walkthrough swept a recent descendant"
-  [[ -d "$walkthrough_open" ]] || fail "walkthrough swept open temp output"
-  exec 18<&-
-  sweep_stale_walkthrough_directories
-  [[ ! -e "$walkthrough_open" ]] || fail "walkthrough kept closed stale temp output"
-  TMPDIR="$prior_tmpdir"
-  export TMPDIR
-
-  capture_self_test_tmp="$diagnostic_test_root/capture-self-test-tmp"
-  capture_self_test_stale="$capture_self_test_tmp/gradus-walkthrough.stale"
-  mkdir -p "$capture_self_test_stale"
-  touch -t 202001010000 "$capture_self_test_stale"
-  TMPDIR="$capture_self_test_tmp" bash "$capture_script" --self-test >/dev/null
-  [[ -d "$capture_self_test_stale" ]] || fail "walkthrough self-test ran the startup stale sweep"
-  TMPDIR="$prior_tmpdir"
-  export TMPDIR
-fi
-
 macos_pin_fixture="$diagnostic_test_root/macos-version"
 printf '26.6.2\n' >"$macos_pin_fixture"
 validate_macos_version_pin "$macos_pin_fixture" "26.6.2" ||
@@ -647,8 +605,10 @@ local_scheme_keeps_macos_ui() {
 release_checklist_local_authority() {
   local checklist_path="$1"
   [[ -f "$checklist_path" ]] || return 1
-  grep -Fq "candidate-bound local gate" "$checklist_path" || return 1
-  grep -Fq "exact-source candidate evidence" "$checklist_path" || return 1
+  grep -Fq "Mac single-bundle signing and audit gate" "$checklist_path" || return 1
+  grep -Fq "Live signed-Keychain validation gate (human-executed)" "$checklist_path" || return 1
+  grep -Fq "Live iOS background-sync physical verification gate (separately authorized)" \
+    "$checklist_path" || return 1
 }
 
 validate_local_macos_ui_contract "$SCRIPT_DIR/project.yml" ||
@@ -657,7 +617,7 @@ local_scheme_keeps_macos_ui \
   "$SCRIPT_DIR/Gradus.xcodeproj/xcshareddata/xcschemes/GradusMac.xcscheme" ||
   fail "local GradusMac scheme must include GradusMacUITests exactly twice"
 release_checklist_local_authority "$SCRIPT_DIR/../RELEASE_CHECKLIST.md" ||
-  fail "release checklist must name the candidate-bound local gate as authority"
+  fail "release checklist must retain the local Mac signing, Keychain, and background-sync gates"
 
 grep -Fq -- '-only-testing:GradusMacUITests' "$GATE_SCRIPT" ||
   fail "local gate must select GradusMacUITests"
@@ -1019,8 +979,8 @@ leg_count="${#COUNTING_LEG_NAMES[@]}"
 # legs so neither count can hide a zero-test result in the other.
 snapshot_count="${#DENSITY_IMAGE_SNAPSHOT_TEST_SELECTORS[@]}"
 ios_ui_test_count="$(rg --no-heading '^\s*func test' "$SCRIPT_DIR/GradusiOSUITests" -g '*.swift' | wc -l | tr -d ' ')"
-[[ "$ios_ui_test_count" -eq 18 ]] ||
-  fail "expected 18 GradusiOSUITests workflows, found $ios_ui_test_count"
+[[ "$ios_ui_test_count" -eq 17 ]] ||
+  fail "expected 17 GradusiOSUITests workflows, found $ios_ui_test_count"
 ipad_leg_index=-1
 density_phone_leg_index=-1
 density_pad_leg_index=-1
@@ -1084,29 +1044,22 @@ grep -Fq 'cacheTempStoreIsRemovedAfterSuccessAndThrow' \
   fail "cache temp cleanup success/failure regression is missing"
 grep -Fq 'run_gradus_kit_tests' "$GATE_SCRIPT" ||
   fail "SwiftPM temp hygiene tests are not run by the canonical gate"
-[[ "${COUNTING_LEG_MINIMUMS[0]}" -ge 127 ]] ||
+[[ "${COUNTING_LEG_MINIMUMS[0]}" -ge 148 ]] ||
   fail "SwiftPM runner floor does not cover the added temp hygiene regressions"
 
 grep -Fq -- '-derivedDataPath "$DERIVED_DATA_PATH"' "$SCRIPT_DIR/install-mac-local.sh" ||
   fail "local Mac archive does not pin DerivedData"
-grep -Fq -- '-derivedDataPath "$derived_data_path"' "$SCRIPT_DIR/notarize-mac.sh" ||
-  fail "notarization archive does not pin DerivedData"
-[[ "$(grep -Fc -- '-derivedDataPath "$capture_root/DerivedData"' "$SCRIPT_DIR/scripts/capture-walkthrough.sh")" -eq 2 ]] ||
-  fail "walkthrough Xcode tests do not share a disposable DerivedData directory"
-for mac_archive_script in "$SCRIPT_DIR/install-mac-local.sh" "$SCRIPT_DIR/notarize-mac.sh"; do
-  grep -Fq 'sweep_stale_mac_derived_data "$STAGE_BASE"' "$mac_archive_script" ||
-    fail "Mac archive script does not sweep its stale DerivedData prefix: $mac_archive_script"
-  grep -Fq 'lsof -t +D "$candidate"' "$mac_archive_script" ||
-    fail "Mac archive stale sweep does not fail closed on open paths: $mac_archive_script"
-  grep -Fq 'find "$candidate" -mmin -1440' "$mac_archive_script" ||
-    fail "Mac archive stale sweep lacks the recursive 24-hour age guard: $mac_archive_script"
-done
+mac_archive_script="$SCRIPT_DIR/install-mac-local.sh"
+grep -Fq 'sweep_stale_mac_derived_data "$STAGE_BASE"' "$mac_archive_script" ||
+  fail "Mac archive script does not sweep its stale DerivedData prefix: $mac_archive_script"
+grep -Fq 'lsof -t +D "$candidate"' "$mac_archive_script" ||
+  fail "Mac archive stale sweep does not fail closed on open paths: $mac_archive_script"
+grep -Fq 'find "$candidate" -mmin -1440' "$mac_archive_script" ||
+  fail "Mac archive stale sweep lacks the recursive 24-hour age guard: $mac_archive_script"
 grep -Fq 'sweep_stale_gate_derived_data' "$GATE_SCRIPT" ||
   fail "test gate does not sweep its scoped stale DerivedData prefix"
 grep -Fq 'plutil -extract WorkspacePath' "$GATE_SCRIPT" ||
   fail "test gate stale sweep does not validate its owning workspace"
-grep -Fq 'sweep_stale_walkthrough_directories' "$SCRIPT_DIR/scripts/capture-walkthrough.sh" ||
-  fail "walkthrough capture does not sweep its stale temp prefix"
 
 # UI target-level legs remain explicit rather than hidden in broad schemes.
 grep -Fq -- "-only-testing:GradusiOSUITests" "$GATE_SCRIPT" ||
@@ -1219,8 +1172,8 @@ for leg_id, leg in json.load(open(sys.argv[1]))["gateLegs"]["legs"].items():
 PY
 )
   # An unreadable adapter yields no legs; that must fail, not pass vacuously.
-  [[ "$leg_total" -eq 12 ]] || return 1
-  [[ "$(grep -c '^[[:space:]]*run_leg ' "$gate_path")" -eq 12 ]] || return 1
+  [[ "$leg_total" -eq 11 ]] || return 1
+  [[ "$(grep -c '^[[:space:]]*run_leg ' "$gate_path")" -eq 11 ]] || return 1
 }
 
 validate_headless_mode_contract "$GATE_SCRIPT" ||

@@ -450,22 +450,16 @@
         ],
         "inputs": [
           "app/*.py",
-          "app/release_candidate/*.py",
           "pyproject.toml",
           "uv.lock",
           "app/*.sh",
           "app/scripts/*",
           "app/packaging/*.spec",
-          "app/deploy-testflight",
-          "app/prepare-testflight-candidate",
-          "app/release-status",
-          "app/release-testflight",
           "scripts/*.sh",
           "app/*.plist",
           "app/make-mac-appicon.swift",
           ".swiftlint.yml",
           ".swiftformat",
-          "app/RELEASE_CHECKLIST.md",
           "RELEASE_CHECKLIST.md",
           "app/GradusKit/Package.swift",
           "app/GradusKit/Sources/**/*.swift",
@@ -508,39 +502,7 @@
           "app/Gradus.xcodeproj/xcshareddata/xcschemes/*.xcscheme",
           "tests/fixtures/*.json",
           "gradus/**/*.py",
-          "*.md",
           "tests/**/*.py"
-        ]
-      },
-      "release-python": {
-        "kind": "headless",
-        "includeSource": false,
-        "toolchain": [
-          "python",
-          "uv"
-        ],
-        "scopeEnv": [
-          "PYTEST_ADDOPTS"
-        ],
-        "inputs": [
-          "app/*.py",
-          "app/release_candidate/*.py",
-          "pyproject.toml",
-          "uv.lock",
-          "app/*.sh",
-          "app/scripts/*",
-          "app/packaging/*.spec",
-          "app/deploy-testflight",
-          "app/prepare-testflight-candidate",
-          "app/release-status",
-          "app/release-testflight",
-          "scripts/*.sh",
-          "app/*.plist",
-          "app/make-mac-appicon.swift",
-          ".swiftlint.yml",
-          ".swiftformat",
-          "app/RELEASE_CHECKLIST.md",
-          "RELEASE_CHECKLIST.md"
         ]
       },
       "graduskit": {
@@ -569,16 +531,11 @@
         ],
         "inputs": [
           "app/*.py",
-          "app/release_candidate/*.py",
           "pyproject.toml",
           "uv.lock",
           "app/*.sh",
           "app/scripts/*",
           "app/packaging/*.spec",
-          "app/deploy-testflight",
-          "app/prepare-testflight-candidate",
-          "app/release-status",
-          "app/release-testflight",
           "scripts/*.sh",
           "app/*.plist",
           "app/make-mac-appicon.swift",
@@ -586,7 +543,6 @@
           ".swiftlint.yml",
           ".swiftlint-baseline.json",
           ".swiftformat",
-          "app/RELEASE_CHECKLIST.md",
           "RELEASE_CHECKLIST.md",
           "app/Gradus.xcodeproj/xcshareddata/xcschemes/*.xcscheme",
           "app/GradusKit/Package.swift",

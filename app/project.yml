@@ -272,10 +272,8 @@ targets:
         # ramp is a coordinated Mac/iOS feature group, both of which classify
         # as minor. 1.6.0 brings the iPhone onto that same dense layout
         # (INV-12) -- a changed screen on the platform most testers use, so
-        # minor again. Leave CURRENT_PROJECT_VERSION alone --
-        # archive-upload-ios.sh allocates the build number from App Store
-        # Connect, so the value checked in here is history, not the next
-        # upload's identifier.
+        # minor again. Leave CURRENT_PROJECT_VERSION alone -- the checked-in
+        # value is history, not the next build's identifier.
         MARKETING_VERSION: "1.11.0"
         CURRENT_PROJECT_VERSION: "12"
         CODE_SIGN_STYLE: Automatic

@@ -17,7 +17,7 @@
 #   --release <id>      candidate-bound release mode: headless legs, and the
 #                       receipts they used are bound into candidate <id>
 #   --ui-verify         only the three screen-seizing legs; the one UI step
-#                       per release (app/verify-release-ui)
+#                       per release
 # Unknown options fail closed.
 
 # Resolve the repository before the executable path can change the working
@@ -27,10 +27,8 @@ GATE_SCRIPT_DIR="$(cd -P "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GATE_REPO_ROOT="$(cd -P "$GATE_SCRIPT_DIR/.." && pwd)"
 
 # Keep this manifest aligned with every test command wrapped by
-# `assert_counting_leg`.  The Python paths are intentionally listed here so
-# the self-check can detect a new hermetic suite that is not wired into the
-# canonical gate.
-EXPECTED_COUNTING_LEG_COUNT=20
+# `assert_counting_leg`.  Each source names the target or suite its leg counts.
+EXPECTED_COUNTING_LEG_COUNT=12
 COUNTING_LEG_NAMES=(
   "swift-testing"
   "pytest"
@@ -43,14 +41,6 @@ COUNTING_LEG_NAMES=(
   "GradusiOS-DensityPad"
   "GradusWidget"
   "GradusiOS-iPad"
-  "release-candidate"
-  "release-candidate-validation"
-  "asc-api"
-  "build-upload"
-  "release-reconcile"
-  "testflight-assignment"
-  "candidate-walkthrough"
-  "release-bridge"
   "GradusiOSUI"
 )
 COUNTING_LEG_REPORTERS=(
@@ -65,14 +55,6 @@ COUNTING_LEG_REPORTERS=(
   "swift-testing"
   "swift-testing"
   "aggregate-xctest-swift"
-  "pytest"
-  "pytest"
-  "pytest"
-  "pytest"
-  "pytest"
-  "pytest"
-  "pytest"
-  "pytest"
   "xctest"
 )
 # Fixed-size image snapshots run in separate, explicitly destination-bound
@@ -91,12 +73,12 @@ COUNTING_LEG_REPORTERS=(
 # under the larger Swift Testing one without ever binding to the
 # reported/floor-checked total.
 #
-# The 2026-09-24 gate observed 130 SwiftPM tests, and a 2026-12-22 run 1191
-# pytest tests after the old background job was removed. Their floors
-# are sized just under those counts, rather than pinned exactly like index 6 --
+# The 2026-12-22 gate observed 153 SwiftPM tests and 888 pytest tests after
+# the release tooling was removed. Their floors are sized five under those
+# counts, rather than pinned exactly like index 6 --
 # GradusiOS-iPhone is a fixed scenario set, while these two grow on most
 # commits, and an exact floor there would make every added test a gate edit.
-# Slack of a few tests still fails a leg that collapses.
+# Five tests of slack still fails a leg that collapses.
 #
 # `GradusMac` (index 2) observed 235 tests on 2026-12-22. It retains five tests
 # of growth slack, like index 0, while still failing a collapsed suite.
@@ -104,7 +86,10 @@ COUNTING_LEG_REPORTERS=(
 # `GradusMacUI` (index 3) is pinned exactly, like index 6: it is a fixed
 # scenario set (menu, required-iCloud, quit lifecycle), so losing one is a lost
 # behavior rather than ordinary churn.
-COUNTING_LEG_MINIMUMS=(127 1186 230 4 16 20 363 3 9 20 18 6 5 5 15 5 5 4 31 18)
+#
+# The iPad and iPhone UI legs are pinned to the 17 remaining workflows after
+# the walkthrough capture test was removed.
+COUNTING_LEG_MINIMUMS=(148 883 230 4 16 20 363 3 9 20 17 17)
 COUNTING_LEG_SOURCES=(
   "GradusKit"
   "../tests"
@@ -117,14 +102,6 @@ COUNTING_LEG_SOURCES=(
   "GradusiOSTests/DensityLayoutSnapshotTests.swift"
   "GradusWidgetTests"
   "GradusiOS-iPad"
-  "test_release_candidate.py"
-  "test_release_candidate_validation.py"
-  "test_asc_api.py"
-  "test_asc_build_upload.py"
-  "test_release_reconcile.py"
-  "testflight-setup-tests.py"
-  "test_walkthrough.py"
-  "test_gradus_release_bridge.py"
   "GradusiOSUITests"
 )
 
@@ -930,18 +907,12 @@ leg_hermetic_shell() {
   LEG_RAN=1
   local status=0
 
-  echo "==> Hermetic notarization script behavior tests"
-  ./test-notary-scripts.sh || status=1
-
   # Not a counting leg: it is a shell suite like the ones around it.
   echo "==> Hermetic Mac bundle signing and structure tests"
   ./test-mac-bundle-structure.sh || status=1
 
   echo "==> Hermetic test-count gate behavior tests"
   ./test-gate-selfcheck.sh || status=1
-
-  echo "==> Hermetic iOS upload wrapper behavior tests"
-  ./test-archive-upload-ios.sh || status=1
 
   echo "==> Hermetic local Mac install behavior tests"
   ./test-install-mac-local.sh || status=1
@@ -951,40 +922,6 @@ leg_hermetic_shell() {
 
   echo "==> Hermetic universal2 Gradus runtime build and relocation tests"
   bash ./test-build-gradus-runtime.sh || status=1
-
-  return "$status"
-}
-
-# The release-tooling pytest suites, one counting leg each.
-leg_release_python() {
-  LEG_RAN=1
-  local status=0
-
-  echo "==> Hermetic release-candidate ledger tests"
-  assert_counting_leg "release-candidate" uv run pytest -q test_release_candidate.py || status=1
-
-  echo "==> Hermetic release-candidate validation tests"
-  assert_counting_leg "release-candidate-validation" uv run pytest -q test_release_candidate_validation.py || status=1
-
-  echo "==> Hermetic App Store Connect client tests"
-  assert_counting_leg "asc-api" uv run pytest -q test_asc_api.py || status=1
-
-  # Transport for the App Store Connect REST build-uploads flow that replaced
-  # altool. Hermetic: every test drives a fake transport, so no credential or
-  # network access is required to run this leg.
-  assert_counting_leg "build-upload" uv run pytest -q test_asc_build_upload.py || status=1
-
-  echo "==> Hermetic release reconciliation tests"
-  assert_counting_leg "release-reconcile" uv run pytest -q test_release_reconcile.py || status=1
-
-  echo "==> Hermetic TestFlight assignment tests"
-  assert_counting_leg "testflight-assignment" uv run pytest -q testflight-setup-tests.py || status=1
-
-  echo "==> Hermetic candidate walkthrough tests"
-  assert_counting_leg "candidate-walkthrough" uv run pytest -q test_walkthrough.py || status=1
-
-  echo "==> Hermetic release bridge dispatch tests"
-  assert_counting_leg "release-bridge" uv run pytest -q test_gradus_release_bridge.py || status=1
 
   return "$status"
 }
@@ -1289,7 +1226,7 @@ gate_open_attempt_log() {
   chmod 600 "$GATE_ATTEMPT_LOG" || return 1
 }
 
-# Tell release_local_gate.py how the attempt went: the failed legs, the
+# Tell the gate runner how the attempt went: the failed legs, the
 # attempt log (repository-relative, as a diagnostic's detailPath must be) and
 # the digest of the receipts bound into the candidate.
 gate_write_result() {
@@ -1390,7 +1327,6 @@ gate_main() {
     gate_step static-checks run_changed_swift_static_checks
 
     run_leg hermetic-shell 0 -- leg_hermetic_shell
-    run_leg release-python 8 -- leg_release_python
     run_leg graduskit 1 -- leg_graduskit
     run_leg pytest 1 -- leg_pytest
     run_leg mac-unit 1 --context "macos=$macos_version" -- leg_mac_unit
@@ -1430,7 +1366,7 @@ gate_usage() {
   echo "   and simulator XCUITest UI journeys)"
   echo "  --headless          routine gate: skip only GradusMacUI, GradusiOS-iPad, GradusiOSUI"
   echo "  --release <id>      candidate-bound headless gate; binds the leg receipts it used to <id>"
-  echo "  --ui-verify         run only the three screen-seizing legs (app/verify-release-ui)"
+  echo "  --ui-verify         run only the three screen-seizing legs"
 }
 
 gate_entry() {

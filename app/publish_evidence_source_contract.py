@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 class SourceContractError(ValueError):
-    """The coordinator no longer satisfies the upload evidence contract."""
+    """The coordinator no longer satisfies the producer-evidence contract."""
 
 
 def _section(source: str, start: str, end: str, label: str) -> str:

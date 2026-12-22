@@ -248,7 +248,6 @@
 		C610287800CD7024105B8614 /* CKZoneChangesFetcher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 945D4777AC3C4884A55C96BE /* CKZoneChangesFetcher.swift */; };
 		C7190B7BFD1BF34117B6272C /* GradusKit in Frameworks */ = {isa = PBXBuildFile; productRef = E11D3653FC901E3C1096A5FB /* GradusKit */; };
 		C74CF17BF41E1D70057C1EB2 /* ListRowSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B2C3E7C7520DAE18E7D4BE4 /* ListRowSnapshotTests.swift */; };
-		C775F6F91B765071DE464774 /* WalkthroughCaptureXCUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D54987E6FF59B5938C44010 /* WalkthroughCaptureXCUITests.swift */; };
 		C8AFFC1DEA5860E25F3C3F62 /* libGradusWidgetSupport.a in Frameworks */ = {isa = PBXBuildFile; fileRef = 5220829C13343A2C85B19724 /* libGradusWidgetSupport.a */; };
 		C94AC17F9A02A2756948F69D /* menuAtEightProvidersByFourWindowsFitsReferenceHeight.1.png in Resources */ = {isa = PBXBuildFile; fileRef = 436BD98F9F5CEB8E0C3FCCF0 /* menuAtEightProvidersByFourWindowsFitsReferenceHeight.1.png */; };
 		C97E8B6367C64AD126B0C593 /* providerListViewRendersFromFixtureData.1.png in Resources */ = {isa = PBXBuildFile; fileRef = D304181716737E8F5FEECFDE /* providerListViewRendersFromFixtureData.1.png */; };
@@ -468,7 +467,6 @@
 		0B9E31C8A0A7CA73A7804142 /* SettingsView+LocalDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SettingsView+LocalDisplay.swift"; sourceTree = "<group>"; };
 		0C0CD00B0273591809E56305 /* loadingThreeRailsFrame900msDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = loadingThreeRailsFrame900msDark.1.png; sourceTree = "<group>"; };
 		0D1EF52385A537EB8469588E /* DensityMetricsAndLabelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DensityMetricsAndLabelsTests.swift; sourceTree = "<group>"; };
-		0D54987E6FF59B5938C44010 /* WalkthroughCaptureXCUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WalkthroughCaptureXCUITests.swift; sourceTree = "<group>"; };
 		0DD19F4FAF07BAE6A8EF9BBD /* settingsViewResetAlertsRequestingLight.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = settingsViewResetAlertsRequestingLight.1.png; sourceTree = "<group>"; };
 		0EB960577541852BEB0900F7 /* BackgroundRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackgroundRefreshTests.swift; sourceTree = "<group>"; };
 		0F960987512AA4C3C470DFF8 /* gradusMediumWidgetCurrentDark.1.png */ = {isa = PBXFileReference; lastKnownFileType = image.png; path = gradusMediumWidgetCurrentDark.1.png; sourceTree = "<group>"; };
@@ -1085,7 +1083,6 @@
 			children = (
 				2E733250C46C9B37FE9BC74F /* DashboardXCUITests.swift */,
 				C7CEF22E360E7772B0118758 /* DensityLayoutXCUITests.swift */,
-				0D54987E6FF59B5938C44010 /* WalkthroughCaptureXCUITests.swift */,
 			);
 			path = GradusiOSUITests;
 			sourceTree = "<group>";
@@ -2242,7 +2239,6 @@
 			files = (
 				A5AD8227DFFF38BECE770CAB /* DashboardXCUITests.swift in Sources */,
 				76A832343DC8C29AAE7CA141 /* DensityLayoutXCUITests.swift in Sources */,
-				C775F6F91B765071DE464774 /* WalkthroughCaptureXCUITests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

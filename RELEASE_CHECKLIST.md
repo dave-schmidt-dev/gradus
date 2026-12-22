@@ -9,10 +9,10 @@ in the shared `apple_developer` project under `RELEASE_STANDARDS.md`.
 
 ## App Store publication roadmap (planned; not submission-authorized)
 
-The current release path ends at internal TestFlight. Public App Store
-submission is a later, human-authorized trigger. Gradus is free end-to-end: the
-Mac publisher is not a paid prerequisite, and this version has no subscription
-or In-App Purchase.
+The current release path is local install. Public App Store submission is a
+later, human-authorized trigger. Gradus is free end-to-end: the Mac publisher
+is not a paid prerequisite, and this version has no subscription or
+In-App Purchase.
 
 Before that trigger, the release owner must verify:
 
@@ -27,8 +27,8 @@ Before that trigger, the release owner must verify:
 3. The data-flow/security audit records each outbound data path, CloudKit
    permission, diagnostic/provider destination, retention/deletion behavior,
    credential boundary, and encryption classification.
-4. Dead code, UI/gate coverage, public docs, release walkthrough, and provider
-   branding/claims are clean.
+4. Dead code, UI/gate coverage, public docs, local release evidence, and
+   provider branding/claims are clean.
 5. App Store Connect metadata and evidence are complete: screenshots, age
    rating, privacy policy and App Privacy answers, support/marketing URLs,
    export compliance, copyright, review contact/notes, and the selected signed
@@ -48,106 +48,19 @@ Before that trigger, the release owner must verify:
 No item in this section submits an app; the final submission remains a separate
 release-owner decision after the evidence is reviewed.
 
-## Internal TestFlight candidate gate (INV-9)
-
-This is an internal-TestFlight candidate path only. App Store submission,
-public release, external testers, and group creation/deletion are excluded.
-Preparation, upload acceptance, processing/compliance, and assignment are
-separate gates. Keep the candidate record and receipt bound to the exact source,
-artifact, version, build, producer evidence, and walkthrough digests.
-
-### Nested signing, App Store profiles, and artifact proof
-
-The iOS archive embeds the small widget extension (`GradusWidget.appex`). Release
-signing, packaging, and verification enforce:
-
-1. **Separate App IDs and profiles:** `GradusiOS` (`com.zerodelta.gradus.ios`) and
-   `GradusWidget` (`com.zerodelta.gradus.ios.widget`) each require their own separate
-   App Store provisioning profile ("Gradus iOS App Store (API-created)" and
-   "Gradus Widget App Store (API-created)").
-2. **Inside-out nested signing:** The embedded `.appex`
-   (`Payload/GradusiOS.app/PlugIns/GradusWidget.appex`) must be signed first with
-   the widget profile and widget entitlements, before the containing
-   `Payload/GradusiOS.app` is signed with the iOS app profile.
-3. **Nested artifact proof:** The candidate packager and verification gates inspect
-   the unpackaged IPA to verify:
-   - Nested `.appex` presence and inside-out code signatures.
-   - Exact capability boundaries: the widget requests only
-     `com.apple.security.application-groups` (`group.com.zerodelta.gradus`),
-     plus system signing identity fields; verification rejects CloudKit and APS
-     entitlements, and the extension contains no network or Keychain access.
-   - Strict version and build parity: `CFBundleShortVersionString` and
-     `CFBundleVersion` in the embedded widget match the containing app exactly.
-4. **Small-only scope:** The widget is restricted to `systemSmall`; no medium/large
-   families, configuration intents, or background network modes are permitted.
-
-An assigned candidate is immutable. To prepare a replacement for a
-release-blocking correction, run the upload wrapper from `app/` with
-`--rollover-assigned --supersession-reason "<reason>"`. The wrapper archives the
-old candidate workspace, evidence, and receipt under
-`.release-state/archived/<candidate-id>/` before creating the replacement.
-After the local readiness bridge accepts a frozen failed-candidate proof, retry
-that same candidate through the supported central stage without rerunning
-candidate preparation.
-Superseding a frozen candidate is Amber per `~/.agent/prompts/_shared/gar.md`:
-do it, record the supersession reason, and continue. Immutability forbids
-mutating an assigned candidate in place; it is not a reason to end the turn.
-Upload, local-install, and
-notarization provenance checks allow only the exact untracked verification
-report `verifications/2026-08-09-internal-testflight-candidate-migration-verification.md`.
-The receipt journal must be inside the candidate workspace; rollover emits
-archive-start and archive-complete progress and preserves that journal in the
-archived workspace.
-
-When the framework retires a failed pre-upload candidate, the allocator may
-reserve the build after a contiguous same-version chain ending in that
-candidate's central `cancelled` transition. It preserves the fresh App Store
-Connect observation and advances only the local build number; the central
-release validator remains the final authority. An active pointer, upload
-transition, receipt, malformed lineage, or stale observation blocks this path.
-
-### Candidate-current walkthrough and release-owner handoff
-
-Before the release owner authorizes TestFlight, generate the dated walkthrough
-from the exact candidate ledger and IPA. The upload wrapper generates this
-automatically under `.release-state/candidates/<candidate-id>/`; use the paths
-it prints. A manual regeneration has this shape:
-
-```bash
-cd app
-python3 -m release_candidate.walkthrough \
-  --ledger ../.release-state/candidate.json \
-  --artifact <candidate-ipa> \
-  --output <candidate-state-dir>/walkthrough.md
-```
-
-Review onboarding, every reachable screen and control, each role/permission
-variant, disabled and recovery states, and every system-owned sheet against the
-matching TestFlight artifact. The source-backed manifest must include the empty
-state's Explore Sample entry, the sample dashboard banner/reset/exit controls,
-and the sample Settings reset/exit variant. The generator records the
-walkthrough digest in the candidate ledger and refuses stale, mismatched, or
-incomplete coverage.
-The walkthrough capture chooses the newest available iOS 26.x runtime, creates
-a disposable simulator, and holds that simulator's UI lane for each capture.
-It fails closed when no iOS 26.x runtime is available; iOS 27.x screenshots
-do not satisfy this candidate gate.
-This is a human release-owner gate for internal TestFlight only; it is not App
-Store submission or proof of Apple processing/installability.
-
 ## Cross-platform compatibility gate (INV-9)
 
 When a feature crosses the Mac publisher and iOS consumer, use INV-9's automated
 producer-evidence gate; this checklist records release evidence but does not
 duplicate that invariant's contract.
 
-Before candidate upload:
+For a cross-platform release:
 
 1. Identify the producer, consumer, and shared contract in the release notes.
-2. Run the candidate-bound local gate, which binds the readiness manifest to the
-   current and checked-tree source digests and streams `app/test-gate.sh`. Retain
-   its passing local-gate proof as the exact-source candidate evidence; the
-   `GradusMacUI` leg launches the exact locally built GradusMac app product.
+2. Run the local gate (`app/test-gate.sh`), which binds the readiness manifest to
+   the current and checked-tree source digests. Retain its passing local-gate
+   proof as exact-source verification evidence; the `GradusMacUI` leg launches
+   the exact locally built GradusMac app product.
 3. Run the scripted CloudKit schema-parity check — no manual CloudKit Console
    comparison required:
 
@@ -173,10 +86,7 @@ Before candidate upload:
    `cloudkit-prod-promote` for that, never the CloudKit Console.
 4. Build GradusMac with the entitlements for the CloudKit environment being
    exercised, launch that binary locally, and confirm it publishes the new
-   contract/data. A local republish does not require notarization. The actual
-   gate is step 5 below — `archive-upload-ios.sh` refusing absent or stale
-   producer evidence; treat the rest of this step as a troubleshooting aid for
-   a failed publish, not a second manual sign-off.
+   contract/data.
 
    Read both logs when a publish looks wrong. `cloudd` reports what CloudKit did; GradusMac's own log
    reports what the app intended, and is the only place a *failed* save
@@ -222,35 +132,9 @@ Before candidate upload:
    bundle is hosted inside a real GradusMac process, so the suite would
    otherwise append its own staged failures here, and it is redirected to a
    temporary directory instead (`GRADUS_MAC_LOG_DIR` overrides the location).
-5. Confirm `archive-upload-ios.sh` accepts the current machine-written producer
-   evidence for INV-9 before preparing/uploading the iOS artifact.
-6. If the Mac artifact itself is being distributed, run the Mac bundle gate below
-   and then the notarization gate; local publisher verification alone is not a
-   distribution artifact.
-7. Record the matching Mac build, iOS build, schema state, and candidate
-   preparation/upload results in local `HISTORY.md`; keep the user-facing
-   `CHANGELOG.md` limited to concise tester-facing notes.
-
-After upload, poll for the exact candidate build to process, surfacing progress
-as it goes rather than blocking silently. Missing Compliance and internal-group
-assignment are Red per `~/.agent/prompts/_shared/gar.md`: the first is a legal
-declaration and the second needs the release owner's confirmed group identity,
-so neither may be answered on their behalf. Notify once with the exact action
-each requires, then continue every other parallelizable step instead of ending
-the turn. Assign only the attended, pre-confirmed internal group. Persist the
-redacted processing/compliance/assignment receipt. This does not submit to the
-App Store.
-
-The attended assignment trigger has this shape; replace every placeholder only
-after the release owner has reviewed the candidate tuple and group identity:
-
-```bash
-bws-secret-exec app-store-connect-testflight-setup -- <candidate-id> <build> \
-  --group-id <confirmed-internal-group-id> --group-name "<confirmed-group-name>" \
-  --ledger .release-state/candidate.json \
-  --evidence <candidate-state-dir>/candidate-evidence.json \
-  --receipt-journal <candidate-state-dir>/receipt.json
-```
+5. Record the matching Mac build, iOS build, schema state, and verification
+   results in local `HISTORY.md`; keep the user-facing `CHANGELOG.md` limited
+   to concise tester-facing notes.
 
 A feature may ship on only one platform when the release notes explicitly
 record that it has no producer/consumer or shared-contract dependency.
@@ -266,11 +150,11 @@ in the release notes as a limitation, not as a scope decision.
 ## Versioning gate
 
 Use `MAJOR.MINOR.PATCH` for the product version. Treat Apple's build number as
-an independent monotonically increasing upload identifier. One semantic version
-gets one user-facing changelog entry; superseded TestFlight candidates belong
-in local `HISTORY.md`. Do not create a new TestFlight build for a small,
-non-blocking tweak after a candidate has already uploaded; batch it into the
-next patch release. See [`VERSIONING.md`](VERSIONING.md) for the full policy.
+an independent monotonically increasing build identifier. One semantic version
+gets one user-facing changelog entry; superseded builds belong in local
+`HISTORY.md`. Do not create a new build for a small, non-blocking tweak after a
+build has already shipped; batch it into the next patch release. See
+[`VERSIONING.md`](VERSIONING.md) for the full policy.
 
 ## Feature and UI testing gate
 
@@ -294,11 +178,11 @@ The full testing matrix and exception rule are in [`TESTING.md`](TESTING.md).
 `Gradus.app` ships as one Developer-ID-signed bundle carrying three nested helpers:
 `GradusRefreshAgent`, `GradusCredentialBridge.app`, and the frozen
 `GradusRuntime.app`. `exportArchive` does **not** sign what a run script copies in, so
-the export arrives with its entire frozen runtime ad-hoc and would be rejected by the
-notary service. Every Mac release therefore runs this gate before notarization.
+the export arrives with its entire frozen runtime ad-hoc. Every Mac install
+therefore runs this gate.
 
-1. `bash app/test-mac-bundle-structure.sh`, `bash app/test-notary-scripts.sh`, and
-   `bash app/test-install-mac-local.sh` — hermetic, no Apple tooling touched.
+1. `bash app/test-mac-bundle-structure.sh` and `bash app/test-install-mac-local.sh`
+   — hermetic, no Apple tooling touched.
 2. `cd app && ./install-mac-local.sh --dry-run` against this machine's real Developer
    ID identity. It archives, exports to `$TMPDIR/gradus-mac-export`, signs every code
    item deepest-first, audits, writes the manifest, and stops before `/Applications`.
@@ -331,10 +215,6 @@ directories within about two seconds of it being cleared; `codesign` refuses suc
 item and `ditto` would copy it into the zip sent to Apple. `GRADUS_EXPORT_ROOT`
 overrides the staging root. The signer refuses any file-provider-managed destination
 and has no override flag — if it refuses, move the destination, do not defeat it.
-
-`spctl -a -vv -t install` runs in `notarize-mac.sh` after stapling, not here: an
-un-notarized bundle is rejected by Gatekeeper by design, so an earlier run proves
-nothing.
 
 ## Live signed-Keychain validation gate (human-executed)
 
