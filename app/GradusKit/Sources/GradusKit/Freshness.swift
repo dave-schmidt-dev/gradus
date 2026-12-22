@@ -12,10 +12,10 @@ public enum ObservationFreshness: Equatable, Sendable {
 }
 
 /// Below this age, an observation reads as current and no badge is shown --
-/// roughly one missed cycle of the ~120s launchd snapshot refresher
-/// (SnapshotWatcher/PublishPipeline), so normal publish cadence never
-/// flickers a stale badge.
-public let staleThresholdSeconds: TimeInterval = 180
+/// covers the 10-minute (600s) quiet check-in interval plus margin for at
+/// least one ~120s snapshot refresh cycle and sync slack, so normal quiet
+/// publish cadence never flickers a stale badge.
+public let staleThresholdSeconds: TimeInterval = 900
 
 public func freshness(observedAt: String?, now: Date) -> ObservationFreshness {
     guard let observedAt else { return .unknown }

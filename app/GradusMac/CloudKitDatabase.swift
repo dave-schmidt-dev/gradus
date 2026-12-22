@@ -45,13 +45,22 @@ public struct CKDatabaseAdapter: CloudDatabase {
 
     public func saveZoneIfNeeded(_ zone: CKRecordZone) async throws {
         // CloudKit has no "zone already exists" error (PM-8) — saving a
-        // zone that already exists is itself idempotent at the API level,
-        // so this can run unconditionally on every publish cycle.
+        // zone that already exists is idempotent at the API level.
         _ = try await database.save(zone)
     }
 
     public func modifyRecords(
         toSave records: [CKRecord], savePolicy: CKModifyRecordsOperation.RecordSavePolicy
+    ) async -> RecordSaveOutcome {
+        await Self.modifyRecords(toSave: records, savePolicy: savePolicy) { operation in
+            database.add(operation)
+        }
+    }
+
+    static func modifyRecords(
+        toSave records: [CKRecord],
+        savePolicy: CKModifyRecordsOperation.RecordSavePolicy,
+        submit: @Sendable (CKModifyRecordsOperation) -> Void
     ) async -> RecordSaveOutcome {
         await withCheckedContinuation { continuation in
             let operation = CKModifyRecordsOperation(recordsToSave: records, recordIDsToDelete: nil)
@@ -62,17 +71,25 @@ public struct CKDatabaseAdapter: CloudDatabase {
             operation.perRecordSaveBlock = { recordID, result in
                 results[recordID] = result
             }
-            operation.modifyRecordsResultBlock = { _ in
-                // Whether the overall operation reports success or failure,
-                // per-record results (or their absence, for records the
-                // operation never got to) are what we act on.
+            operation.modifyRecordsResultBlock = { operationResult in
+                // Carry an operation-level error (such as `.zoneNotFound` or
+                // `.userDeletedZone`) into any submitted record that got no
+                // per-record result so recovery sees the actual failure.
+                let operationError: Error? = switch operationResult {
+                case .success:
+                    nil
+                case let .failure(error):
+                    error
+                }
+                let partialErrors = (operationError as? CKError)?.partialErrorsByItemID
                 for record in records where results[record.recordID] == nil {
-                    results[record.recordID] = .failure(CKError(.internalError))
+                    let fallback = partialErrors?[record.recordID] ?? operationError ?? CKError(.internalError)
+                    results[record.recordID] = .failure(fallback)
                 }
                 continuation.resume(returning: RecordSaveOutcome(results: results))
             }
 
-            database.add(operation)
+            submit(operation)
         }
     }
 

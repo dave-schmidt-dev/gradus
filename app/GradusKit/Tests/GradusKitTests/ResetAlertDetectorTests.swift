@@ -226,3 +226,60 @@ private func count(_ number: Int, at minute: Int, generation: String = generatio
                               observedAt: "2026-09-23T10:00:00-04:00")
     #expect(ResetUsageObservation(entry: entry)?.observedAt == ResetAlertDetector.parseInstant("2026-09-23T14:00:00Z"))
 }
+
+@Test func infrequentCheckInObservationsStillDetectRefillAndBankedGrantOnce() {
+    var state = ResetAlertState()
+
+    // Claude drops low at minute 1, only checks in at minute 11, then goes
+    // silent until refilling after the minute-60 deadline.
+    #expect(ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Claude", at: 1, percent: 10, deadline: 60)
+    ).alerts.isEmpty)
+    #expect(ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Claude", at: 11, percent: 10, deadline: 60)
+    ).alerts.isEmpty)
+    #expect(ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Claude", at: 61, percent: 100, deadline: 120)
+    ).alerts == [.usageRefill(providerName: "Claude", windowID: "weekly")])
+    #expect(ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Claude", at: 71, percent: 100, deadline: 120)
+    ).alerts.isEmpty)
+
+    // Codex sees a quiet 10-minute check-in with unchanged count, an immediate
+    // banked grant at minute 25, a refill at minute 65, and a quiet check-in at 75.
+    let baseline = ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Codex", at: 1, percent: 15, deadline: 60),
+        banked: count(2, at: 1)
+    )
+    #expect(baseline.alerts.isEmpty)
+    let quietCheckIn = ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Codex", at: 11, percent: 15, deadline: 60),
+        banked: count(2, at: 11)
+    )
+    #expect(quietCheckIn.alerts.isEmpty)
+    #expect(quietCheckIn.bankedStatus == .current(count: 2, observedAt: instant(11)))
+    let grant = ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Codex", at: 25, percent: 15, deadline: 60),
+        banked: count(3, at: 25)
+    )
+    #expect(grant.alerts == [.bankedGrant(increase: 1, currentCount: 3)])
+    let refill = ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Codex", at: 65, percent: 100, deadline: 120),
+        banked: count(3, at: 65)
+    )
+    #expect(refill.alerts == [.usageRefill(providerName: "Codex", windowID: "weekly")])
+    let postRefillCheckIn = ResetAlertDetector.evaluate(
+        state: &state, deviceID: device,
+        observation: usage("Codex", at: 75, percent: 100, deadline: 120),
+        banked: count(3, at: 75)
+    )
+    #expect(postRefillCheckIn.alerts.isEmpty)
+}

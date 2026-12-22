@@ -38,7 +38,7 @@ import Testing
     await database.setScriptedResponses([
         [
             recordID("A"): .success(CKRecord(recordType: CloudKitConstants.recordType, recordID: recordID("A"))),
-            recordID("B"): .failure(CKError(.zoneNotFound))
+            recordID("B"): .failure(CKError(.networkUnavailable))
         ]
     ])
     let coordinator = PublishCoordinator(database: database, zoneID: zoneID)
@@ -70,7 +70,7 @@ import Testing
     #expect(secondCallRecords.map(\.recordID) == [recordID("B")])
 }
 
-@Test func zoneNotFoundIsNotRetriedWithinTheSameUpsertCall() async throws {
+@Test func persistentZoneNotFoundRecreatesZoneAndRetriesOnceThenFails() async throws {
     let database = MockCloudDatabase()
     await database.setScriptedResponses([[recordID("A"): .failure(CKError(.zoneNotFound))]])
     let coordinator = PublishCoordinator(database: database, zoneID: zoneID)
@@ -82,8 +82,8 @@ import Testing
         #expect(error == .recordFailures(1))
     }
 
-    let callCount = await database.modifyCallCount
-    #expect(callCount == 1) // no blind retry loop for a non-retryable code
+    #expect(await database.modifyCallCount == 2) // initial attempt + one zone-recovery retry
+    #expect(await database.savedZones.count == 2) // initial ensure + one recreate before retry
     let state = await coordinator.publishState(for: "A")
     #expect(state?.lastSuccessfulPublishedAt == nil)
 }
@@ -372,7 +372,7 @@ private actor HoldingCloudDatabase: CloudDatabase {
     try await coordinator.upsert([status(name: "Codex")])
     try await coordinator.upsert([status(name: "Codex")])
     #expect(await database.modifyCallCount == 1)
-    #expect(await coordinator.zoneInvocationCount == 2)
+    #expect(await coordinator.zoneInvocationCount == 1)
     #expect(await adapter.flush() == .persisted)
     let files = try FileManager.default.contentsOfDirectory(
         at: root.appendingPathComponent("spool"),

@@ -9,7 +9,7 @@ import SwiftUI
 /// Now screen showed just the worst one per provider; since the dense layout
 /// (INV-12) it is the full-size view of what the Now screen shows densely.
 ///
-/// Provenance footer shows only `observed: <freshness()-derived age>`. The
+/// Provenance footer shows only `observed: <age>`. The
 /// `Screens.jsx` mockup's `source: api` / `schema: v2` shields are
 /// deliberately dropped, not ported: `ProviderStatus`
 /// (`GradusKit/CloudKitMapping.swift`) carries no `source`/`schema` field --
@@ -154,20 +154,15 @@ struct ProviderDetailView: View {
         }
     }
 
-    /// Renders `freshness(observedAt:now:)`'s result as plain text -- the
-    /// only provenance the footer shows (see file doc comment). `.fresh`
-    /// carries no numeric age of its own (it just means "under the stale
-    /// threshold"), so it reads as "just now" rather than a fabricated
-    /// number; `.stale`'s `ageDisplay` and `.unknown` render as-is.
+    /// The reading's real age. Deliberately not `freshness`: that calls
+    /// anything under the 15-minute stale limit fresh, and a 10-minute-old
+    /// reading must not claim to be from "just now".
     private func observedFooterText(now: Date) -> String {
-        switch freshness(observedAt: provider.observedAt, now: now) {
-        case .fresh:
-            "observed: just now"
-        case let .stale(ageDisplay):
-            "observed: \(ageDisplay) ago"
-        case .unknown:
-            "observed: unknown"
+        guard let observedAt = provider.observedAt.flatMap(ResetAlertDetector.parseInstant) else {
+            return "observed: unknown"
         }
+        guard now.timeIntervalSince(observedAt) >= 60 else { return "observed: just now" }
+        return "observed: \(ageLabel(since: observedAt, now: now)) ago"
     }
 
     var creditSummary: String? {

@@ -10,6 +10,7 @@ import GradusKit
 struct ProviderPublishState: Equatable {
     var lastSavedContentHash: String?
     var lastSuccessfulPublishedAt: Date?
+    var lastSuccessfulSaveAt: Date?
     var wasWarning: Bool = false
 }
 
@@ -43,12 +44,14 @@ public actor PublishCoordinator: CloudPublisher {
     private let cloudKitEnvironment: String?
     private let producerSourceRevision: String?
     private let producerProjectSha256: String?
+    private let now: @Sendable () -> Date
     private var state: [String: ProviderPublishState] = [:]
     private var latestUsageStatuses: [ProviderStatus] = []
     private var latestUsageDate: Date?
     private var latestBankedEvidence: BankedResetEvidence?
     private var queuedWaiters: [CheckedContinuation<Void, Error>] = []
     private var isPublishing = false
+    private var zoneEnsured = false
     private var reportedZoneProgress = false
     private(set) var zoneInvocationCount = 0
     var retiredProvidersPurged = false
@@ -58,6 +61,7 @@ public actor PublishCoordinator: CloudPublisher {
     /// and repopulated on every `upsert` call (not accumulated).
     public private(set) var newlyWarningProviders: Set<String> = []
 
+    static let checkInIntervalSeconds: TimeInterval = 600
     private static let maxBackoffAttempts = 3
     static let maxRetryDelaySeconds = 60.0
 
@@ -69,7 +73,8 @@ public actor PublishCoordinator: CloudPublisher {
         cloudKitEnvironment: String? = nil,
         producerSourceRevision: String? = nil,
         producerProjectSha256: String? = nil,
-        diagnostics: GradusDiagnostics = .shared
+        diagnostics: GradusDiagnostics = .shared,
+        now: @escaping @Sendable () -> Date = Date.init
     ) {
         self.diagnostics = diagnostics
         self.database = database
@@ -79,6 +84,7 @@ public actor PublishCoordinator: CloudPublisher {
         self.cloudKitEnvironment = cloudKitEnvironment
         self.producerSourceRevision = producerSourceRevision
         self.producerProjectSha256 = producerProjectSha256
+        self.now = now
     }
 
     /// Read-only snapshot of a provider's last known publish state — used by
@@ -176,24 +182,31 @@ public actor PublishCoordinator: CloudPublisher {
         data.removeValue(forKey: "banked_reset_observed_at")
     }
 
+    private func ensureZoneIfNeeded() async throws {
+        guard !zoneEnsured else { return }
+        try await ensureZone()
+    }
+
     private func ensureZone() async throws {
         let zoneOperation = await diagnostics.operation(.zone)
         zoneInvocationCount += 1
         zoneOperation.attempt(report: !reportedZoneProgress)
         do {
             try await database.saveZoneIfNeeded(CKRecordZone(zoneID: zoneID))
+            zoneEnsured = true
             zoneOperation.finish(.success, report: !reportedZoneProgress)
             reportedZoneProgress = true
         } catch {
+            zoneEnsured = false
             zoneOperation.finish(.failure, error: error)
             throw error
         }
     }
 
     private func publishOnce(_ statuses: [ProviderStatus]) async throws {
-        try await ensureZone()
+        try await ensureZoneIfNeeded()
 
-        let (newlyWarning, toSave) = diffAgainstState(statuses)
+        let (newlyWarning, toSave) = diffAgainstState(statuses, at: now())
         newlyWarningProviders = newlyWarning
 
         guard !toSave.isEmpty else {
@@ -212,35 +225,11 @@ public actor PublishCoordinator: CloudPublisher {
         let operation = await diagnostics.operation(.publish)
         operation.attempt()
         var outcome = await database.modifyRecords(toSave: records, savePolicy: .changedKeys)
+        outcome = await retryMissingZone(outcome, toSave: toSave, operation: operation)
         outcome = await retryServerRecordChanged(outcome, toSave: toSave, operation: operation)
         outcome = await retryWithBackoff(outcome, toSave: toSave, attempt: 1, operation: operation)
 
-        var failedRecordCount = 0
-        var representativeError: Error?
-        for (status, hash) in toSave {
-            let recordID = CKRecord.ID(recordName: status.providerName, zoneID: zoneID)
-            guard case .success = outcome.results[recordID] else {
-                failedRecordCount += 1
-                if case let .failure(error) = outcome.results[recordID], representativeError == nil {
-                    representativeError = error
-                }
-                // The only point where a per-record cause is still known.
-                // Everything above has finished retrying it and everything
-                // below collapses it into a bare count, so a line not written
-                // here is gone for good: the caller receives
-                // `recordFailures(n)` and `cloudd` logs only the saves that
-                // succeeded. This is the gap RELEASE_CHECKLIST step 3 calls
-                // out — "a failed one is still invisible".
-                GradusLog.publish.warning(
-                    "save failed for \(status.providerName): \(Self.describe(outcome.results[recordID]))"
-                )
-                continue // Well-defined state: leave prior lastSavedContentHash/publishedAt untouched.
-            }
-            var updated = state[status.providerName] ?? ProviderPublishState()
-            updated.lastSavedContentHash = hash
-            updated.lastSuccessfulPublishedAt = status.publishedAt
-            state[status.providerName] = updated
-        }
+        let (failedRecordCount, representativeError) = recordOutcomes(outcome, for: toSave, completedAt: now())
         if failedRecordCount > 0 {
             // Successful records retain their committed state, while the
             // caller receives a sanitized aggregate signal suitable for UI.
@@ -256,13 +245,20 @@ public actor PublishCoordinator: CloudPublisher {
     }
 
     /// Walks `statuses` against `state` once: records the warning 0→1 edge
-    /// (CR-2) and the content-hash save-suppression decision (PM-2) for each
-    /// provider, committing `wasWarning` into `state` as it goes. Kept
+    /// (CR-2) and the content-hash save-suppression / check-in decision (PM-2)
+    /// for each provider, committing `wasWarning` into `state` as it goes. Kept
     /// synchronous (no `await`) so this runs atomically with the
     /// `newlyWarningProviders` assignment immediately after it in `upsert`.
     private func diffAgainstState(
-        _ statuses: [ProviderStatus]
+        _ statuses: [ProviderStatus],
+        at currentTime: Date
     ) -> (newlyWarning: Set<String>, toSave: [(status: ProviderStatus, hash: String)]) {
+        let checkInDue = statuses.contains { status in
+            guard let lastSavedAt = state[status.providerName]?.lastSuccessfulSaveAt else {
+                return false
+            }
+            return currentTime.timeIntervalSince(lastSavedAt) >= Self.checkInIntervalSeconds
+        }
         var newlyWarning: Set<String> = []
         var toSave: [(status: ProviderStatus, hash: String)] = []
         for status in statuses {
@@ -275,8 +271,8 @@ public actor PublishCoordinator: CloudPublisher {
             updated.wasWarning = status.isWarning
             state[status.providerName] = updated
 
-            if previous?.lastSavedContentHash == hash {
-                continue // PM-2: only the timestamp changed, nothing to save.
+            if !checkInDue, previous?.lastSavedContentHash == hash {
+                continue // PM-2: only timestamps or pace drifted, nothing to save.
             }
             toSave.append((status, hash))
         }
@@ -428,6 +424,89 @@ public actor PublishCoordinator: CloudPublisher {
         )
     }
 
+    private func recordOutcomes(
+        _ outcome: RecordSaveOutcome,
+        for toSave: [(status: ProviderStatus, hash: String)],
+        completedAt: Date
+    ) -> (failedCount: Int, representativeError: Error?) {
+        var failedRecordCount = 0
+        var representativeError: Error?
+        for (status, hash) in toSave {
+            let recordID = CKRecord.ID(recordName: status.providerName, zoneID: zoneID)
+            guard case .success = outcome.results[recordID] else {
+                failedRecordCount += 1
+                if case let .failure(error) = outcome.results[recordID] {
+                    if Self.isMissingZoneError(error) {
+                        zoneEnsured = false
+                    }
+                    if representativeError == nil {
+                        representativeError = error
+                    }
+                }
+                // The only point where a per-record cause is still known.
+                // Everything above has finished retrying it and everything
+                // below collapses it into a bare count, so a line not written
+                // here is gone for good: the caller receives
+                // `recordFailures(n)` and `cloudd` logs only the saves that
+                // succeeded. This is the gap RELEASE_CHECKLIST step 3 calls
+                // out — "a failed one is still invisible".
+                GradusLog.publish.warning(
+                    "save failed for \(status.providerName): \(Self.describe(outcome.results[recordID]))"
+                )
+                continue // Well-defined state: leave prior hash/check-in timestamps untouched.
+            }
+            var updated = state[status.providerName] ?? ProviderPublishState()
+            updated.lastSavedContentHash = hash
+            updated.lastSuccessfulPublishedAt = status.publishedAt
+            updated.lastSuccessfulSaveAt = completedAt
+            state[status.providerName] = updated
+        }
+        return (failedRecordCount, representativeError)
+    }
+
+    /// `.zoneNotFound` / `.userDeletedZone` means the custom zone disappeared
+    /// after our initial check. Recreate the zone once and retry the affected
+    /// records once within the same publish.
+    private func retryMissingZone(
+        _ outcome: RecordSaveOutcome,
+        toSave: [(status: ProviderStatus, hash: String)],
+        operation: GradusDiagnosticsOperation
+    ) async -> RecordSaveOutcome {
+        let missingZone = toSave.filter { entry in
+            let recordID = CKRecord.ID(recordName: entry.status.providerName, zoneID: zoneID)
+            guard case let .failure(error) = outcome.results[recordID] else { return false }
+            return Self.isMissingZoneError(error)
+        }
+        guard !missingZone.isEmpty else { return outcome }
+
+        zoneEnsured = false
+        do {
+            try await ensureZone()
+        } catch {
+            GradusLog.publish.warning("zone recovery failed before retry: \(Self.describe(error))")
+            return outcome
+        }
+
+        guard let retryRecords = try? missingZone.map({ try $0.status.toCKRecord(zoneID: zoneID) }) else {
+            return outcome
+        }
+        operation.attempt()
+        let retryOutcome = await database.modifyRecords(toSave: retryRecords, savePolicy: .changedKeys)
+        var combined = outcome.results
+        for (id, result) in retryOutcome.results {
+            combined[id] = result
+            if case let .failure(error) = result, Self.isMissingZoneError(error) {
+                zoneEnsured = false
+            }
+        }
+        return RecordSaveOutcome(results: combined)
+    }
+
+    private static func isMissingZoneError(_ error: Error) -> Bool {
+        guard let ckError = error as? CKError else { return false }
+        return ckError.code == .zoneNotFound || ckError.code == .userDeletedZone
+    }
+
     /// Bounds both server-provided hints and the exponential fallback before
     /// converting seconds to nanoseconds. Invalid hints are ignored.
     static func retryDelaySeconds(retryAfter hints: [Double], attempt: Int) -> Double {
@@ -439,20 +518,27 @@ public actor PublishCoordinator: CloudPublisher {
         return min(pow(2.0, Double(boundedExponent)), maxRetryDelaySeconds)
     }
 
-    /// Deterministic fingerprint of everything EXCEPT `publishedAt` /
-    /// `snapshotUpdatedAt` — those advance every ~120s launchd cycle even
-    /// when nothing a human cares about changed (PM-2).
+    /// Deterministic fingerprint of meaningful provider state, excluding
+    /// timestamps (`publishedAt`, `snapshotUpdatedAt`, `observedAt`, and
+    /// time-only `data` values such as `banked_reset_observed_at`) and
+    /// `paceDelta` (which only drifts toward healthy without new usage).
+    /// Percentages, reset times, `ok`, errors, warnings, and depletion stay exact.
     static func contentHash(for status: ProviderStatus) -> String {
+        struct WindowFingerprint: Encodable {
+            let id: String
+            let percentLeft: Double
+            let resetISO: String?
+            let windowHours: Double?
+        }
         struct Fingerprint: Encodable {
             let providerName: String
             let providerDisplayName: String
             let ok: Bool
             let errorMessage: String?
-            let windows: [ProviderWindow]
+            let windows: [WindowFingerprint]
             let data: [String: JSONValue]
             let isWarning: Bool
             let isDepleted: Bool
-            let observedAt: String?
             let syncSource: SyncSource?
         }
         let fingerprint = Fingerprint(
@@ -460,11 +546,17 @@ public actor PublishCoordinator: CloudPublisher {
             providerDisplayName: status.providerDisplayName,
             ok: status.ok,
             errorMessage: status.errorMessage,
-            windows: status.windows,
-            data: status.data,
+            windows: status.windows.map {
+                WindowFingerprint(
+                    id: $0.id,
+                    percentLeft: $0.percentLeft,
+                    resetISO: $0.resetISO,
+                    windowHours: $0.windowHours
+                )
+            },
+            data: status.data.filter { !Self.isTimeOnlyDataKey($0.key) },
             isWarning: status.isWarning,
             isDepleted: status.isDepleted,
-            observedAt: status.observedAt,
             syncSource: status.syncSource
         )
         let encoder = JSONEncoder()
@@ -474,6 +566,10 @@ public actor PublishCoordinator: CloudPublisher {
             return UUID().uuidString
         }
         return encoded.base64EncodedString()
+    }
+
+    private static func isTimeOnlyDataKey(_ key: String) -> Bool {
+        key == "observed_at" || key.hasSuffix("_observed_at")
     }
 }
 

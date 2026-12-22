@@ -180,7 +180,7 @@ private func viewModel(fetcher: CloudFetcher, test: String = #function) -> Dashb
         publishedAt: now.addingTimeInterval(-staleThresholdSeconds),
         now: now
     )
-    #expect(atThreshold.renderedText == "Stale · 3m · test-mac")
+    #expect(atThreshold.renderedText == "Stale · 15m · test-mac")
 
     let sample = SyncStatusLine(
         source: source,
