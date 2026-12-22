@@ -288,7 +288,114 @@ class HistoryStoreTests(unittest.TestCase):
         self.assertEqual(len(self.store.records()), 1)
         self.assertTrue(self._append(first + timedelta(seconds=1)))
         self.assertEqual(len(self.store.records()), 2)
-        self.assertFalse(partition.read_bytes().endswith(b'{"history_schema_version":'))
+        # Whole records start with the same bytes, so only the fragment is gone.
+        self.assertEqual(partition.read_bytes().count(b'{"history_schema_version":'), 2)
+
+    def test_append_preserves_prior_bytes_and_inode_and_grows_by_one_line(self) -> None:
+        first = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        self.assertTrue(self._append(first))
+        partition = next(self.history_dir.glob("*.jsonl"))
+        before_bytes = partition.read_bytes()
+        before_inode = partition.stat().st_ino
+
+        self.assertTrue(self._append(first + timedelta(seconds=1)))
+
+        after_bytes = partition.read_bytes()
+        self.assertEqual(partition.stat().st_ino, before_inode)
+        self.assertTrue(after_bytes.startswith(before_bytes))
+        self.assertEqual(after_bytes[len(before_bytes) :].count(b"\n"), 1)
+        self.assertEqual(len(self.store.records()), 2)
+
+    def test_append_extends_a_partition_written_by_the_old_code(self) -> None:
+        first = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        record = build_history_record(_payload(first), [])
+        assert record is not None
+        self.history_dir.mkdir(parents=True, mode=0o700)
+        partition = self.history_dir / f"{first.date().isoformat()}.jsonl"
+        # Byte-for-byte what the whole-file writer produced: compact, sorted,
+        # newline-terminated, 0600.
+        partition.write_text(
+            json.dumps(
+                record,
+                ensure_ascii=True,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        partition.chmod(0o600)
+        before = (partition.stat().st_ino, partition.read_bytes())
+
+        second = first + timedelta(seconds=1)
+        self.assertTrue(self._append(second))
+
+        self.assertEqual(partition.stat().st_ino, before[0])
+        after = partition.read_bytes()
+        self.assertTrue(after.startswith(before[1]))
+        self.assertEqual(after.count(b"\n"), before[1].count(b"\n") + 1)
+        self.assertEqual(len(self.store.records()), 2)
+
+    def test_older_record_is_rejected_when_the_partition_holds_one_line(self) -> None:
+        first = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        self.assertTrue(self._append(first))
+        self.assertFalse(self._append(first))
+        self.assertFalse(self._append(first - timedelta(seconds=1)))
+        self.assertEqual(len(self.store.records()), 1)
+
+    def test_tail_longer_than_one_read_chunk_loses_only_the_torn_line(self) -> None:
+        first = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        self.assertTrue(self._append(first))
+        partition = next(self.history_dir.glob("*.jsonl"))
+        before = partition.read_bytes()
+        partition.write_bytes(before + b"x" * (history._TAIL_CHUNK_BYTES * 2 + 7))
+
+        self.assertTrue(self._append(first + timedelta(seconds=1)))
+
+        self.assertTrue(partition.read_bytes().startswith(before))
+        self.assertNotIn(b"x" * 64, partition.read_bytes())
+        self.assertEqual(len(self.store.records()), 2)
+
+    def test_whole_final_record_without_its_newline_is_kept(self) -> None:
+        first = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        self.assertTrue(self._append(first))
+        partition = next(self.history_dir.glob("*.jsonl"))
+        partition.write_bytes(partition.read_bytes().rstrip(b"\n"))
+
+        self.assertTrue(self._append(first + timedelta(seconds=1)))
+        self.assertEqual(len(self.store.records()), 2)
+
+    def test_symlinked_partition_is_refused(self) -> None:
+        first = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        self.assertTrue(self._append(first))
+        partition = next(self.history_dir.glob("*.jsonl"))
+        victim = self.history_dir / "outside.jsonl"
+        victim.write_text("sentinel\n", encoding="utf-8")
+        partition.unlink()
+        partition.symlink_to(victim)
+
+        self.assertFalse(self._append(first + timedelta(seconds=1)))
+
+        self.assertTrue(partition.is_symlink())
+        self.assertEqual(victim.read_text(encoding="utf-8"), "sentinel\n")
+        self.assertEqual(self.store.records(), [])
+
+    def test_undecodable_partition_does_not_stop_appends_or_pruning(self) -> None:
+        base = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        self.assertTrue(self._append(base))
+        # Expired and undecodable: prune must unlink it without reading it.
+        expired = self.history_dir / "2025-12-31.jsonl"
+        expired.write_bytes(b'{"snapshot": "\xff\xfe"}\n')
+        self.assertTrue(self.store.prune(now=base))
+        self.assertFalse(expired.exists())
+        # Retained and undecodable: the newest partition yields no bound, so
+        # the monotonicity scan walks past it and the append still happens.
+        newer = self.history_dir / f"{(base + timedelta(days=1)).date().isoformat()}.jsonl"
+        newer.write_bytes(b'{"snapshot": "\xff\xfe"}\n')
+        self.assertTrue(self._append(base + timedelta(seconds=1)))
+        partition = self.history_dir / f"{base.date().isoformat()}.jsonl"
+        self.assertEqual(len(partition.read_bytes().splitlines()), 2)
 
     def test_retention_keeps_exact_cutoff_and_deletes_expired_partition(self) -> None:
         base = datetime(2026, 1, 8, 12, tzinfo=UTC)
@@ -305,6 +412,22 @@ class HistoryStoreTests(unittest.TestCase):
         self.assertEqual(timestamps, [cutoff, base])
         self.assertFalse((self.history_dir / f"{expired.date().isoformat()}.jsonl").exists())
         self.assertTrue((self.history_dir / f"{cutoff.date().isoformat()}.jsonl").exists())
+
+    def test_prune_unlinks_whole_partitions_and_never_rewrites_the_cutoff_day(self) -> None:
+        base = datetime(2026, 1, 8, 12, tzinfo=UTC)
+        cutoff = base - timedelta(days=7)
+        # On the cutoff's date but before the cutoff instant: expired by
+        # retention, yet its partition is not wholly older than the cutoff.
+        straddling = cutoff.replace(hour=0, minute=1)
+        self.assertTrue(self._append(straddling))
+        self.assertTrue(self._append(base))
+        partition = self.history_dir / f"{cutoff.date().isoformat()}.jsonl"
+        before = (partition.stat().st_ino, partition.read_bytes())
+
+        self.assertTrue(self._append(base + timedelta(seconds=1)))
+
+        self.assertEqual(partition.stat().st_ino, before[0])
+        self.assertEqual(partition.read_bytes(), before[1])
 
     def test_existing_permissions_are_hardened_on_read(self) -> None:
         first = datetime(2026, 1, 8, 12, tzinfo=UTC)
@@ -546,13 +669,13 @@ class HistoryReadCostTests(unittest.TestCase):
 
     def _partitions_read_during_append(self, when: datetime) -> list[str]:
         opened: list[str] = []
-        real_read = history._read_partition
+        real_tail = history._last_valid_timestamp
 
-        def counting_read(path: Path):
+        def counting_tail(path: Path):
             opened.append(Path(path).name)
-            return real_read(path)
+            return real_tail(path)
 
-        with patch.object(history, "_read_partition", counting_read):
+        with patch.object(history, "_last_valid_timestamp", counting_tail):
             self.assertTrue(self._append(when))
         return opened
 
@@ -583,8 +706,8 @@ class HistoryReadCostTests(unittest.TestCase):
         # boundary while the rest sit inside it. The record at exactly the
         # cutoff is retained, which is why the expired day has to be day eight.
         self._seed_daily_partitions(base, days=8)
-        # Rewriting goes through mkstemp + os.replace, so an unchanged inode is
-        # proof a partition was never read-modify-written.
+        # Appends are the only writer and never replace a partition, so an
+        # unchanged inode is proof a partition was never rewritten.
         before = {
             path.name: (path.stat().st_ino, path.read_bytes())
             for path in self.history_dir.glob("*.jsonl")
@@ -593,8 +716,8 @@ class HistoryReadCostTests(unittest.TestCase):
 
         opened = self._partitions_read_during_append(base)
 
-        # Only the expired partition and the one the cutoff lands in are worth
-        # opening; the five fully-inside-the-window days are pure overhead.
+        # Only the newest partition is worth opening for the monotonicity
+        # check; the fully-inside-the-window days are never read at all.
         self.assertNotIn(f"{(base - timedelta(days=3)).date().isoformat()}.jsonl", opened)
         self.assertLessEqual(len(opened), 3)
         self.assertFalse((self.history_dir / expired_partition).exists())
@@ -738,6 +861,29 @@ class ProbeMetadataGraceMarkerTests(unittest.TestCase):
 
     def test_a_real_auth_error_is_still_auth_failure_not_grace(self) -> None:
         result = self._classify("Antigravity session expired: run `agy` to re-authenticate")
+        self.assertEqual(result, {"attempted": False, "reason": "auth_failure"})
+
+
+class OAuthOutageClassificationTests(unittest.TestCase):
+    """An upstream OAuth outage is infrastructure trouble, not bad credentials.
+
+    "oauth" contains "auth", so while the bare "auth" keyword matched errors,
+    an OAuth endpoint outage was recorded as ``auth_failure`` -- the signal a
+    graced provider alternates on, extending credential grace through an
+    outage nobody can fix by re-authenticating.
+    """
+
+    @staticmethod
+    def _classify(error: str) -> dict[str, object]:
+        snapshot = ProviderSnapshot(name="Antigravity", ok=False, source="api", error=error)
+        return history._probe_metadata(snapshot, {})
+
+    def test_oauth_outage_is_transient_not_auth_failure(self) -> None:
+        result = self._classify("Antigravity OAuth token endpoint returned http 503")
+        self.assertEqual(result, {"attempted": True, "reason": "transient_failure"})
+
+    def test_unauthorized_is_still_auth_failure(self) -> None:
+        result = self._classify("Antigravity quota request returned 401 unauthorized")
         self.assertEqual(result, {"attempted": False, "reason": "auth_failure"})
 
 

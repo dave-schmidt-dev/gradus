@@ -13,7 +13,7 @@ import json
 import logging
 import os
 import re
-import tempfile
+import stat
 from collections.abc import Iterable, Mapping
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -68,11 +68,21 @@ _PROBE_REASONS = frozenset(
 )
 _CAPACITY_STATES = frozenset({"observed", "carried", "failed", "not_enabled", "invalid"})
 _AUTH_MARKERS = (
-    "auth",
+    # Deliberately not a bare "auth" substring: "oauth" contains it, so an
+    # upstream OAuth outage was recorded as a credential failure. Only phrases
+    # an actual authentication refusal produces are listed here; anything
+    # else falls through to the transient/other classification.
+    "auth required",
+    "auth failed",
+    "auth error",
+    "re-auth",
+    "authenticate",
+    "unauthorized",
+    "unauthenticated",
+    "authentication failed",
+    "authentication required",
     "credential",
     "login",
-    "authenticate",
-    "re-authenticate",
     "session expired",
     "session unavailable",
     "sign in",
@@ -88,6 +98,10 @@ _SENSITIVE_TEXT_MARKERS = (
     "workspace_id=",
     "account_email=",
 )
+
+# How many bytes of a partition the append path inspects at once when it
+# repairs a torn tail or finds the last valid line for the monotonicity check.
+_TAIL_CHUNK_BYTES = 64 * 1024
 
 # Providers removed from Gradus whose names may remain in retained records.
 _RETIRED_PROVIDERS = ("Cursor",)
@@ -559,112 +573,151 @@ def _all_records_locked(history_dir: Path) -> list[dict[str, Any]]:
     return records
 
 
-def _record_timestamps(records: Iterable[Mapping[str, Any]]) -> list[datetime]:
-    return [
-        timestamp
-        for record in records
-        if (timestamp := _history_record_timestamp(record)) is not None
-    ]
+def _tail_line_record(line: bytes) -> dict[str, Any] | None:
+    """Validate one JSONL line without letting undecodable bytes raise."""
+    try:
+        raw = json.loads(line.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    return _valid_history_record(raw)
 
 
-def _latest_timestamp_locked(
-    history_dir: Path,
-    target: Path,
-    target_records: list[dict[str, Any]],
-) -> datetime | None:
+def _last_valid_timestamp(path: Path) -> datetime | None:
+    """The newest record timestamp in one partition's final lines.
+
+    Walks backwards from the end in bounded chunks and stops at the last
+    valid line, so the append path's monotonicity check never parses a whole
+    partition. A damaged or undecodable tail simply yields no bound and the
+    caller keeps walking to older partitions.
+    """
+    flags = os.O_RDONLY
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags)
+    try:
+        fragment = b""
+        end = os.fstat(fd).st_size
+        while end > 0:
+            start = max(0, end - _TAIL_CHUNK_BYTES)
+            chunk = os.pread(fd, end - start, start)
+            if not chunk:
+                break
+            end = start
+            lines = (chunk + fragment).split(b"\n")
+            fragment = lines[0]
+            for line in reversed(lines[1:]):
+                if not line.strip():
+                    continue
+                record = _tail_line_record(line)
+                if record is not None:
+                    return _history_record_timestamp(record)
+        # What is left is the partition's first line, which no newline precedes.
+        record = _tail_line_record(fragment) if fragment.strip() else None
+        return None if record is None else _history_record_timestamp(record)
+    finally:
+        os.close(fd)
+
+
+def _latest_timestamp_locked(history_dir: Path) -> datetime | None:
     """The newest committed timestamp, without reading the whole journal.
 
-    Partitions sort by the UTC date they are named for, so the newest record
-    on disk lives in the newest non-empty partition (see :func:`_partition_date`).
-    Walking back from the newest and stopping at the first partition holding a
-    readable record answers the append path's monotonicity question exactly,
-    while reading at most one partition the caller had not already read.
-
-    ``target`` is considered alongside the newest partition rather than instead
-    of it, so a backdated append is still rejected against the true maximum.
-
-    Args:
-        history_dir: The exclusively locked history directory.
-        target: The partition the incoming record would be written to.
-        target_records: Already-read contents of ``target``, reused as-is.
-
-    Returns:
-        The newest timestamp on disk, or None when nothing readable is stored.
+    Partitions sort by the UTC date they are named for, so the newest readable
+    record lives at the end of the newest partition that still holds one (see
+    :func:`_partition_date`). Walking back and scanning only each partition's
+    tail answers the append path's monotonicity question exactly, at the cost
+    of the final chunks of at most a few partitions.
     """
-    stamps = _record_timestamps(target_records)
     for path in reversed(_partition_paths(history_dir)):
-        if path == target:
-            # Already represented by `target_records`. An empty target cannot
-            # bound anything, so keep walking back to an older partition.
-            if stamps:
-                break
-            continue
-        partition_stamps = _record_timestamps(_read_partition(path)[0])
-        if partition_stamps:
-            stamps.extend(partition_stamps)
+        timestamp = _last_valid_timestamp(path)
+        if timestamp is not None:
+            return timestamp
+    return None
+
+
+def _repair_torn_tail(fd: int) -> None:
+    """End the partition on a newline so the append starts on a fresh line.
+
+    A crash part-way through a write leaves an unterminated final line that
+    readers already tolerate, but appending straight after it would glue the
+    new record onto the fragment and lose both. A final line that is a whole
+    record only lacks its newline and is kept; anything else is cut off. No
+    earlier byte is touched.
+    """
+    end = os.fstat(fd).st_size
+    fragment = b""
+    while end > 0:
+        start = max(0, end - _TAIL_CHUNK_BYTES)
+        chunk = os.pread(fd, end - start, start)
+        cut = chunk.rfind(b"\n")
+        fragment = chunk[cut + 1 :] + fragment
+        if cut != -1:
+            end = start + cut + 1
             break
-    return max(stamps, default=None)
+        end = start
+    if not fragment:
+        return
+    if _tail_line_record(fragment) is not None:
+        _write_all(fd, b"\n")
+    else:
+        os.ftruncate(fd, end)
 
 
-def _write_partition(path: Path, records: list[Mapping[str, Any]]) -> None:
-    history_dir = path.parent
-    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=history_dir)
-    temp_path = Path(temp_name)
+def _write_all(fd: int, data: bytes) -> None:
+    written = 0
+    while written < len(data):
+        written += os.write(fd, data[written:])
+
+
+def _append_record_line(path: Path, record: Mapping[str, Any]) -> None:
+    """Append one JSON line in place with O_APPEND, O_NOFOLLOW and fsync.
+
+    The previous whole-file replacement could never write through a link
+    because it published via ``os.replace``; a plain append to a followed
+    path would, so the open refuses symlinks and the opened descriptor is
+    additionally required to be a regular file before anything is written.
+    """
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    fd = os.open(path, flags, 0o600)
     try:
         os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            fd = -1
-            for record in records:
-                handle.write(
-                    json.dumps(
-                        record,
-                        ensure_ascii=True,
-                        allow_nan=False,
-                        separators=(",", ":"),
-                        sort_keys=True,
-                    )
-                )
-                handle.write("\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-        path.chmod(0o600)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError("history partition must be a regular file")
+        _repair_torn_tail(fd)
+        line = (
+            json.dumps(
+                record,
+                ensure_ascii=True,
+                allow_nan=False,
+                separators=(",", ":"),
+                sort_keys=True,
+            )
+            + "\n"
+        ).encode("utf-8")
+        _write_all(fd, line)
+        os.fsync(fd)
     finally:
-        if fd >= 0:
-            os.close(fd)
-        try:
-            temp_path.unlink()
-        except FileNotFoundError:
-            pass
+        os.close(fd)
 
 
 def _prune_locked(history_dir: Path, now: datetime) -> None:
+    """Unlink whole partitions whose date is entirely older than the cutoff.
+
+    Every record in a partition named ``D`` falls on UTC date ``D`` (see
+    `_partition_date`), so a partition dated before the cutoff's date cannot
+    hold a retained record and is unlinked whole, while the partition the
+    cutoff lands in is kept in full even when part of it predates the cutoff
+    instant. Prune -- which runs on every append -- therefore never reads or
+    rewrites a partition, and an undecodable old file cannot stop it. Readers
+    that ask about a bounded range still exclude records older than it
+    themselves, from the partitions that range touches.
+    """
     cutoff = _utc_now(now) - timedelta(days=HISTORY_RETENTION_DAYS)
     for path in _partition_paths(history_dir):
-        # Only the partition the cutoff lands in, and any older, can hold an
-        # expired record (see `_partition_date`): a partition dated after the
-        # cutoff's date starts at a midnight later than the cutoff itself, so
-        # every record in it is retained and reading it can only ever be a
-        # no-op rewrite. Skipping those is what keeps prune -- which runs on
-        # every single append -- off the whole-journal read path.
-        #
-        # The tradeoff: a torn final line in a skipped partition is no longer
-        # rewritten away on the next append, only once that partition ages past
-        # the cutoff. Every reader already tolerates one -- `_read_partition`
-        # drops an unparseable tail -- so this costs tidiness, not correctness.
         partition_date = _partition_date(path)
-        if partition_date is not None and partition_date > cutoff.date():
-            continue
-        records, incomplete_tail = _read_partition(path)
-        retained = [
-            record
-            for record in records
-            if (timestamp := _history_record_timestamp(record)) is not None and timestamp >= cutoff
-        ]
-        if not retained:
+        if partition_date is not None and partition_date < cutoff.date():
             path.unlink()
-        elif incomplete_tail or len(retained) != len(records):
-            _write_partition(path, retained)
 
 
 def history_partition_path(updated_at: datetime, history_dir: Path = HISTORY_DIR) -> Path:
@@ -702,23 +755,14 @@ class HistoryStore:
             return False
         try:
             with _history_lock(self.history_dir, exclusive=True):
-                # Read the target first so the monotonicity check can reuse it
-                # rather than re-deriving the newest timestamp from the whole
-                # journal. Appending to the newest partition is the common
-                # case, and there the check then costs no extra read.
-                target = history_partition_path(timestamp, self.history_dir)
-                target_records: list[dict[str, Any]] = []
-                if target.exists() and not target.is_symlink():
-                    target_records, _ = _read_partition(target)
-
-                latest_timestamp = _latest_timestamp_locked(
-                    self.history_dir, target, target_records
-                )
+                # The monotonicity check scans partition tails from the newest
+                # back (see `_latest_timestamp_locked`) instead of parsing the
+                # whole journal, so a rejected append reads nothing in full and
+                # an accepted one writes exactly one new line.
+                latest_timestamp = _latest_timestamp_locked(self.history_dir)
                 if latest_timestamp is not None and timestamp <= latest_timestamp:
                     return False
-
-                target_records.append(record)
-                _write_partition(target, target_records)
+                _append_record_line(history_partition_path(timestamp, self.history_dir), record)
                 _prune_locked(self.history_dir, retention_now)
             return True
         except (OSError, TypeError, ValueError, json.JSONDecodeError):
