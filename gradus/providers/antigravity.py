@@ -420,15 +420,20 @@ class AntigravityProvider:
                     raise reauth from retry_exc
                 raise
 
+        if not isinstance(payload, dict):
+            raise ProbeFailure("Antigravity usage response has no recognizable usage", "")
+
         raw_text = json.dumps(payload, indent=2, sort_keys=True)
         groups = payload.get("groups") or []
         if not groups:
-            raise ProbeFailure("Antigravity quota response has no groups", raw_text[:500])
+            raise ProbeFailure("Antigravity quota response has no groups", "")
+        if not isinstance(groups, list):
+            raise ProbeFailure("Antigravity usage response has no recognizable usage", "")
 
         gemini_group = self._find_group_by_bucket_prefix(groups, "gemini-")
         third_party_group = self._find_group_by_bucket_prefix(groups, "3p-")
         if gemini_group is None and third_party_group is None:
-            raise ProbeFailure("Antigravity quota: no recognized group found", raw_text[:500])
+            raise ProbeFailure("Antigravity quota: no recognized group found", "")
 
         gemini_buckets = self._buckets_by_window(gemini_group, "gemini-")
         five_hour = gemini_buckets.get("5h")
@@ -437,7 +442,7 @@ class AntigravityProvider:
         third_party_five_hour = third_party_buckets.get("5h")
         third_party_weekly = third_party_buckets.get("weekly")
 
-        return AntigravityStatus(
+        status = AntigravityStatus(
             five_hour_percent_left=self._percent_from_fraction(five_hour),
             weekly_percent_left=self._percent_from_fraction(weekly),
             five_hour_reset=_format_reset_time(five_hour.get("resetTime")) if five_hour else None,
@@ -464,6 +469,17 @@ class AntigravityProvider:
                 if bucket and (instant := _source_reset_instant(bucket.get("resetTime")))
             },
         )
+        if all(
+            value is None
+            for value in (
+                status.five_hour_percent_left,
+                status.weekly_percent_left,
+                status.third_party_five_hour_percent_left,
+                status.third_party_weekly_percent_left,
+            )
+        ):
+            raise ProbeFailure("Antigravity usage response has no recognizable usage", "")
+        return status
 
     def close(self) -> None:
         pass

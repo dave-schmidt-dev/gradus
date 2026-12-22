@@ -248,3 +248,52 @@ class CopilotHttpProviderTests(unittest.TestCase):
         with patch("pathlib.Path.read_text", return_value=content):
             with patch("pathlib.Path.exists", return_value=True):
                 self.assertEqual(provider._read_hosts_yml(), "gho_first")
+
+    def test_unrecognizable_usage_response_fails_closed_without_leaking_body(self) -> None:
+        sentinel = "secret-copilot-account"
+        cases = (
+            {},
+            {"quota_snapshots": {}, "login": sentinel},
+            {"quota_snapshots": "unexpected", "login": sentinel},
+            {"quota_snapshots": {"premium_interactions": {}}},
+            {"quota_snapshots": {"premium_interactions": {"percent_remaining": "bad"}}},
+            {"quota_snapshots": {"premium_interactions": {"percent_remaining": True}}},
+            {"quota_snapshots": {"premium_interactions": {"percent_remaining": "nan"}}},
+            {"quota_snapshots": {"premium_interactions": {"percent_remaining": "inf"}}},
+            [],
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                provider = self._make_provider()
+                with (
+                    patch.object(provider, "_get_token", return_value="gho_testtoken"),
+                    patch("gradus.providers._base._http_json", return_value=payload),
+                ):
+                    snap = fetch_provider_snapshot("Copilot", provider, debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, "Copilot usage response has no recognizable usage")
+                self.assertNotIn(sentinel, snap.error or "")
+                self.assertNotIn(sentinel, snap.debug_detail or "")
+
+    def test_partial_and_unlimited_usage_responses_stay_healthy(self) -> None:
+        cases = (
+            (
+                {"quota_snapshots": {"premium_interactions": {"percent_remaining": 42.5}}},
+                42.5,
+            ),
+            (
+                {"quota_snapshots": {"premium_interactions": {"unlimited": True}}},
+                100.0,
+            ),
+        )
+        for payload, expected_percent in cases:
+            with self.subTest(payload=payload):
+                provider = self._make_provider()
+                with (
+                    patch.object(provider, "_get_token", return_value="gho_testtoken"),
+                    patch("gradus.providers._base._http_json", return_value=payload),
+                ):
+                    snap = fetch_provider_snapshot("Copilot", provider, debug=False)
+                self.assertTrue(snap.ok)
+                assert snap.data is not None
+                self.assertEqual(snap.data["premium_percent_left"], expected_percent)

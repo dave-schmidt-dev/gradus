@@ -14,6 +14,7 @@ from gradus.providers import (
     ProviderSnapshot,
     VibeApiProvider,
     VibeCodeProvider,
+    fetch_provider_snapshot,
 )
 
 
@@ -121,6 +122,60 @@ class VibeProviderTests(unittest.TestCase):
         self.assertIsNone(status.end_date)
         self.assertIsNone(status.reset_at)
 
+    def test_unrecognizable_usage_response_fails_closed_without_leaking_body(self) -> None:
+        sentinel = "secret-vibe-account"
+        cases = (
+            ({}, "Vibe Code usage response has no recognizable usage"),
+            (
+                {"payg_enabled": False, "email": sentinel},
+                "Vibe Code usage response has no recognizable usage",
+            ),
+            (
+                {"usage_percentage": "bad", "email": sentinel},
+                "Vibe Code usage response has no recognizable usage",
+            ),
+            (
+                {"usage_percentage": True},
+                "Vibe Code usage response has no recognizable usage",
+            ),
+            (
+                {"usage_percentage": None},
+                "Vibe Code usage response has no recognizable usage",
+            ),
+            ([], "Mistral API returned an unexpected payload"),
+        )
+        for payload, expected_error in cases:
+            with self.subTest(payload=payload):
+                provider = VibeCodeProvider(".")
+                provider._ory_name = "ory_session_test"
+                provider._ory_value = "token"
+                provider._csrf = "csrf"
+                mock_resp = MagicMock()
+                mock_resp.read.return_value = json.dumps(payload).encode("utf-8")
+                mock_resp.__enter__ = lambda s: s
+                mock_resp.__exit__ = MagicMock(return_value=False)
+                with patch("urllib.request.urlopen", return_value=mock_resp):
+                    snap = fetch_provider_snapshot("Vibe Code", provider, debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, expected_error)
+                self.assertNotIn(sentinel, snap.error or "")
+                self.assertNotIn(sentinel, snap.debug_detail or "")
+
+    def test_partial_usage_response_stays_healthy(self) -> None:
+        provider = VibeCodeProvider(".")
+        provider._ory_name = "ory_session_test"
+        provider._ory_value = "token"
+        provider._csrf = "csrf"
+        mock_resp = MagicMock()
+        mock_resp.read.return_value = json.dumps({"usage_percentage": 12.5}).encode("utf-8")
+        mock_resp.__enter__ = lambda s: s
+        mock_resp.__exit__ = MagicMock(return_value=False)
+        with patch("urllib.request.urlopen", return_value=mock_resp):
+            snap = fetch_provider_snapshot("Vibe Code", provider, debug=False)
+        self.assertTrue(snap.ok)
+        assert snap.data is not None
+        self.assertAlmostEqual(snap.data["usage_percent"], 12.5, places=4)
+
 
 class VibeApiProviderTests(unittest.TestCase):
     """The "Vibe" entry reads only ``api_budget`` from billing.budget."""
@@ -192,6 +247,59 @@ class VibeApiProviderTests(unittest.TestCase):
 
         self.assertIs(_PROVIDER_REGISTRY["Vibe"], VibeApiProvider)
         self.assertIs(_PROVIDER_REGISTRY["Vibe Code"], VibeCodeProvider)
+
+    def test_unrecognizable_api_budget_fails_closed_without_leaking_body(self) -> None:
+        sentinel = "secret-vibe-api-account"
+        cases = (
+            (
+                {"result": {"data": {"json": {"api_budget": {}, "email": sentinel}}}},
+                "Vibe usage response has no recognizable usage",
+            ),
+            (
+                {"result": {"data": {"json": {"api_budget": {"usage_percentage": "bad"}}}}},
+                "Vibe usage response has no recognizable usage",
+            ),
+            (
+                {"result": {"data": {"json": {"api_budget": {"usage_percentage": False}}}}},
+                "Vibe usage response has no recognizable usage",
+            ),
+            (
+                {"email": sentinel},
+                "Mistral API budget missing from billing response",
+            ),
+        )
+        for payload, expected_error in cases:
+            with self.subTest(payload=payload):
+                provider = VibeApiProvider(".")
+                provider._ory_name, provider._ory_value, provider._csrf = (
+                    "ory_session_t",
+                    "tok",
+                    "csrf",
+                )
+                resp = MagicMock()
+                resp.read.return_value = json.dumps(payload).encode("utf-8")
+                resp.__enter__ = lambda s: s
+                resp.__exit__ = MagicMock(return_value=False)
+                with patch("urllib.request.urlopen", return_value=resp):
+                    snap = fetch_provider_snapshot("Vibe", provider, debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, expected_error)
+                self.assertNotIn(sentinel, snap.error or "")
+                self.assertNotIn(sentinel, snap.debug_detail or "")
+
+    def test_partial_api_budget_stays_healthy(self) -> None:
+        provider = VibeApiProvider(".")
+        provider._ory_name, provider._ory_value, provider._csrf = "ory_session_t", "tok", "csrf"
+        payload = {"result": {"data": {"json": {"api_budget": {"usage_percentage": 0}}}}}
+        resp = MagicMock()
+        resp.read.return_value = json.dumps(payload).encode("utf-8")
+        resp.__enter__ = lambda s: s
+        resp.__exit__ = MagicMock(return_value=False)
+        with patch("urllib.request.urlopen", return_value=resp):
+            snap = fetch_provider_snapshot("Vibe", provider, debug=False)
+        self.assertTrue(snap.ok)
+        assert snap.data is not None
+        self.assertEqual(snap.data["usage_percent"], 0.0)
 
 
 class VibeCookieCacheTests(unittest.TestCase):

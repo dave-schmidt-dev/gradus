@@ -14,6 +14,7 @@ from gradus import providers
 from gradus.providers import (
     AntigravityProvider,
     ProbeFailure,
+    fetch_provider_snapshot,
 )
 from gradus.providers.antigravity import AUTH_SIGN_IN_ERROR
 
@@ -667,3 +668,99 @@ class AntigravityProviderTests(unittest.TestCase):
         self.assertIsNone(status.weekly_reset)
         self.assertEqual(status.third_party_five_hour_percent_left, 42.1)
         self.assertEqual(status.third_party_weekly_percent_left, 73.4)
+
+    def test_unrecognizable_usage_response_fails_closed_without_leaking_body(self) -> None:
+        sentinel = "secret-agy-account"
+        cases = (
+            (
+                {
+                    "groups": [{"buckets": [{"bucketId": "gemini-5h", "window": "5h"}]}],
+                    "u": sentinel,
+                },
+                "Antigravity usage response has no recognizable usage",
+            ),
+            (
+                {
+                    "groups": [
+                        {
+                            "buckets": [
+                                {
+                                    "bucketId": "3p-5h",
+                                    "window": "5h",
+                                    "remainingFraction": "bad",
+                                }
+                            ]
+                        }
+                    ],
+                    "u": sentinel,
+                },
+                "Antigravity usage response has no recognizable usage",
+            ),
+            (
+                {
+                    "groups": [
+                        {
+                            "buckets": [
+                                {
+                                    "bucketId": "gemini-monthly",
+                                    "window": "monthly",
+                                    "remainingFraction": 0.5,
+                                }
+                            ]
+                        }
+                    ]
+                },
+                "Antigravity usage response has no recognizable usage",
+            ),
+            ({"groups": 123}, "Antigravity usage response has no recognizable usage"),
+            ([], "Antigravity usage response has no recognizable usage"),
+            ({}, "Antigravity quota response has no groups"),
+            (
+                {
+                    "groups": [
+                        {
+                            "buckets": [
+                                {
+                                    "bucketId": "other-5h",
+                                    "window": "5h",
+                                    "remainingFraction": 0.5,
+                                }
+                            ]
+                        }
+                    ],
+                    "u": sentinel,
+                },
+                "Antigravity quota: no recognized group found",
+            ),
+        )
+        for payload, expected_error in cases:
+            with self.subTest(payload=payload):
+                provider = self._make_provider()
+                with (
+                    patch.object(
+                        AntigravityProvider, "_load_keychain_token", return_value=self._token()
+                    ),
+                    patch("gradus.providers._base._http_json", return_value=payload),
+                ):
+                    snap = fetch_provider_snapshot("Antigravity", provider, debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, expected_error)
+                self.assertNotIn(sentinel, snap.error or "")
+                self.assertNotIn(sentinel, snap.debug_detail or "")
+
+    def test_partial_usage_responses_stay_healthy(self) -> None:
+        cases = (
+            {"groups": [self.SUMMARY_RESPONSE["groups"][1]]},
+            {"groups": [{"buckets": [self.SUMMARY_RESPONSE["groups"][0]["buckets"][1]]}]},
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                provider = self._make_provider()
+                with (
+                    patch.object(
+                        AntigravityProvider, "_load_keychain_token", return_value=self._token()
+                    ),
+                    patch("gradus.providers._base._http_json", return_value=payload),
+                ):
+                    snap = fetch_provider_snapshot("Antigravity", provider, debug=False)
+                self.assertTrue(snap.ok)

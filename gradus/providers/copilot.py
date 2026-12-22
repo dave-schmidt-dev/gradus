@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import shutil
 import subprocess
@@ -101,8 +102,11 @@ class CopilotHttpProvider:
             )
         except ProbeFailure as exc:
             if "HTTP 401" in str(exc):
-                raise ProbeFailure("Copilot auth failed: run `gh auth login`", str(exc)) from exc
+                raise ProbeFailure("Copilot auth failed: run `gh auth login`", "") from exc
             raise
+
+        if not isinstance(payload, dict):
+            raise ProbeFailure("Copilot usage response has no recognizable usage", "")
 
         raw_text = json.dumps(payload, indent=2, sort_keys=True)
 
@@ -110,23 +114,29 @@ class CopilotHttpProvider:
         premium_requests: int | None = None
         premium_reset: str | None = None
 
-        quota_snapshots = payload.get("quota_snapshots") or {}
-        premium = quota_snapshots.get("premium_interactions") or {}
-        if premium:
-            if premium.get("unlimited", False):
+        quota_snapshots = payload.get("quota_snapshots")
+        premium = (
+            quota_snapshots.get("premium_interactions")
+            if isinstance(quota_snapshots, dict)
+            else None
+        )
+        if isinstance(premium, dict):
+            if premium.get("unlimited") is True:
                 premium_percent_left = 100.0
             else:
                 pct_remaining = premium.get("percent_remaining")
-                if pct_remaining is not None:
+                if pct_remaining is not None and not isinstance(pct_remaining, bool):
                     try:
-                        premium_percent_left = round(float(pct_remaining), 2)
+                        parsed_pct = float(pct_remaining)
                     except (TypeError, ValueError):
-                        pass
+                        parsed_pct = None
+                    if parsed_pct is not None and math.isfinite(parsed_pct):
+                        premium_percent_left = round(parsed_pct, 2)
                 remaining = premium.get("remaining")
-                if remaining is not None:
+                if remaining is not None and not isinstance(remaining, bool):
                     try:
                         premium_requests = int(remaining)
-                    except (TypeError, ValueError):
+                    except (TypeError, ValueError, OverflowError):
                         pass
 
         reset_at = payload.get("quota_reset_date_utc") or payload.get("quota_reset_date")
@@ -137,7 +147,7 @@ class CopilotHttpProvider:
             premium_reset = self._monthly_reset_label()
             premium_instant = self._monthly_reset_instant()
 
-        return CopilotStatus(
+        status = CopilotStatus(
             premium_percent_left=premium_percent_left,
             premium_requests=premium_requests,
             sample_duration_seconds=None,
@@ -147,6 +157,9 @@ class CopilotHttpProvider:
                 {"premium_reset": premium_instant} if premium_instant is not None else {}
             ),
         )
+        if status.premium_percent_left is None:
+            raise ProbeFailure("Copilot usage response has no recognizable usage", "")
+        return status
 
     def close(self) -> None:
         pass

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 
 from ..parsing import VibeStatus
@@ -145,14 +146,17 @@ def _parse_json(body: str) -> dict:
     try:
         payload = json.loads(body)
     except json.JSONDecodeError as exc:
-        raise ProbeFailure("Mistral API returned invalid JSON", body[:500]) from exc
+        raise ProbeFailure("Mistral API returned invalid JSON", "") from exc
     if not isinstance(payload, dict):
-        raise ProbeFailure("Mistral API returned an unexpected payload", body[:500])
+        raise ProbeFailure("Mistral API returned an unexpected payload", "")
     return payload
 
 
 def _percent_or_none(raw: object) -> float | None:
-    return round(float(raw), 4) if isinstance(raw, (int, float)) else None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    value = float(raw)
+    return round(value, 4) if math.isfinite(value) else None
 
 
 @register("Vibe Code")
@@ -170,7 +174,7 @@ class VibeCodeProvider(_MistralSessionProvider):
         if reset_target is not None:
             end_date = end_date or cycle_end
             start_date = start_date or cycle_start
-        return VibeStatus(
+        status = VibeStatus(
             usage_percent=_percent_or_none(payload.get("usage_percentage")),
             reset_at=reset_at if reset_at is not None else payload.get("reset_at"),
             payg_enabled=payload.get("payg_enabled"),
@@ -178,6 +182,9 @@ class VibeCodeProvider(_MistralSessionProvider):
             end_date=end_date,
             raw_text=body,
         )
+        if status.usage_percent is None:
+            raise ProbeFailure("Vibe Code usage response has no recognizable usage", "")
+        return status
 
 
 @register("Vibe")
@@ -206,7 +213,7 @@ class VibeApiProvider(_MistralSessionProvider):
         if not isinstance(budget, dict):
             raise ProbeFailure("Mistral API budget missing from billing response", "")
         reset_at, _, start_date, end_date = _monthly_cycle(budget.get("reset_at"))
-        return VibeStatus(
+        status = VibeStatus(
             usage_percent=_percent_or_none(budget.get("usage_percentage")),
             reset_at=reset_at,
             payg_enabled=None,
@@ -214,3 +221,6 @@ class VibeApiProvider(_MistralSessionProvider):
             end_date=end_date,
             raw_text=body,
         )
+        if status.usage_percent is None:
+            raise ProbeFailure("Vibe usage response has no recognizable usage", "")
+        return status

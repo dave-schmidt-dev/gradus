@@ -235,12 +235,10 @@ class AntigravityPartialQuotaTests(unittest.TestCase):
                 with self.assertRaises(ProbeFailure):
                     self._fetch(response)
 
-    def test_recognized_pool_without_reading_stays_unknown(self) -> None:
-        status = self._fetch({"groups": [{"buckets": [{"bucketId": "3p-5h", "window": "5h"}]}]})
-        self.assertIsNone(status.five_hour_percent_left)
-        self.assertIsNone(status.weekly_percent_left)
-        self.assertIsNone(status.third_party_five_hour_percent_left)
-        self.assertIsNone(status.third_party_weekly_percent_left)
+    def test_recognized_pool_without_reading_fails_closed(self) -> None:
+        with self.assertRaises(ProbeFailure) as ctx:
+            self._fetch({"groups": [{"buckets": [{"bucketId": "3p-5h", "window": "5h"}]}]})
+        self.assertIn("no recognizable usage", str(ctx.exception))
 
     def test_malformed_sibling_group_does_not_discard_valid_pool(self) -> None:
         malformed_siblings = (

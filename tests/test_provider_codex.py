@@ -15,6 +15,7 @@ from gradus.providers import (
     ProviderSnapshot,
     _classify_codex_windows,
     _codex_percent_left,
+    fetch_provider_snapshot,
 )
 from gradus.snapshot import _is_transient_probe_error
 
@@ -647,3 +648,131 @@ class CodexHttpProviderTests(unittest.TestCase):
         snapshot = ProviderSnapshot(name="Codex", ok=False, source="api", error=message)
         self.assertTrue(_is_auth_error(snapshot))
         self.assertFalse(_is_transient_probe_error(snapshot))
+
+    def test_missing_unreadable_and_tokenless_auth_surface_signin_message(self) -> None:
+        expected = "Codex session unavailable: run `codex` to sign in"
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        secret_dir = Path(tmpdir.name) / "private-home-sentinel"
+        auth_path = secret_dir / "auth.json"
+
+        # Missing auth.json
+        with patch.object(CodexHttpProvider, "_AUTH_PATH", auth_path):
+            snap = fetch_provider_snapshot("Codex", CodexHttpProvider(), debug=True)
+        self.assertFalse(snap.ok)
+        self.assertEqual(snap.error, expected)
+        self.assertTrue(_is_auth_error(snap))
+        self.assertFalse(_is_transient_probe_error(snap))
+        self.assertNotIn("private-home-sentinel", snap.error or "")
+        self.assertNotIn("private-home-sentinel", snap.debug_detail or "")
+
+        # Unreadable auth.json: invalid JSON, invalid UTF-8, and OSError on read.
+        secret_dir.mkdir(parents=True, exist_ok=True)
+        unreadable_cases = [
+            ("bad_json", lambda: auth_path.write_text("{bad-secret-body", encoding="utf-8")),
+            ("bad_utf8", lambda: auth_path.write_bytes(b"\xff\xfe\xfd")),
+        ]
+        for label, prepare in unreadable_cases:
+            with self.subTest(case=label):
+                prepare()
+                with patch.object(CodexHttpProvider, "_AUTH_PATH", auth_path):
+                    snap = fetch_provider_snapshot("Codex", CodexHttpProvider(), debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, expected)
+                self.assertTrue(_is_auth_error(snap))
+                self.assertNotIn("private-home-sentinel", snap.error or "")
+                self.assertNotIn("bad-secret-body", snap.error or "")
+
+        with self.subTest(case="permission_error"):
+            auth_path.write_text("{}", encoding="utf-8")
+            with (
+                patch.object(CodexHttpProvider, "_AUTH_PATH", auth_path),
+                patch.object(
+                    Path, "read_text", side_effect=PermissionError("denied /private-home-sentinel")
+                ),
+            ):
+                snap = fetch_provider_snapshot("Codex", CodexHttpProvider(), debug=True)
+            self.assertFalse(snap.ok)
+            self.assertEqual(snap.error, expected)
+            self.assertNotIn("private-home-sentinel", snap.error or "")
+
+        # Token-less auth.json variants
+        for payload in (
+            {},
+            {"tokens": {}},
+            {"tokens": {"access_token": "", "account_id": "acct-secret"}},
+            {"tokens": {"access_token": "   "}},
+            {"tokens": None},
+            [],
+        ):
+            with self.subTest(payload=payload):
+                auth_path.write_text(json.dumps(payload), encoding="utf-8")
+                with patch.object(CodexHttpProvider, "_AUTH_PATH", auth_path):
+                    snap = fetch_provider_snapshot("Codex", CodexHttpProvider(), debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, expected)
+                self.assertTrue(_is_auth_error(snap))
+                self.assertNotIn("acct-secret", snap.error or "")
+                self.assertNotIn("private-home-sentinel", snap.error or "")
+
+    def test_unrecognizable_usage_response_fails_closed_without_leaking_body(self) -> None:
+        sentinel = "secret-codex-user-body"
+        cases = (
+            {},
+            {"rate_limit": {}, "user_id": sentinel},
+            {"rate_limit": {"primary_window": {"used_percent": "bad"}, "secondary_window": None}},
+            {"rate_limit": "unexpected", "user_id": sentinel},
+            {"credits": {"balance": 12.5}},
+            [],
+        )
+        for payload in cases:
+            with self.subTest(payload=payload):
+                provider = self._make_provider()
+                with patch("gradus.providers._base._http_json", return_value=payload):
+                    snap = fetch_provider_snapshot("Codex", provider, debug=True)
+                self.assertFalse(snap.ok)
+                self.assertEqual(snap.error, "Codex usage response has no recognizable usage")
+                self.assertFalse(_is_auth_error(snap))
+                self.assertNotIn(sentinel, snap.error or "")
+                self.assertNotIn(sentinel, snap.debug_detail or "")
+
+    def test_partial_usage_response_stays_healthy(self) -> None:
+        cases = (
+            (
+                {
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 5,
+                            "reset_at": 1784488271,
+                            "limit_window_seconds": 604800,
+                        },
+                        "secondary_window": None,
+                    }
+                },
+                None,
+                95.0,
+            ),
+            (
+                {
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 30,
+                            "reset_at": 1784488271,
+                            "limit_window_seconds": 18000,
+                        },
+                        "secondary_window": None,
+                    }
+                },
+                70.0,
+                None,
+            ),
+        )
+        for payload, expected_5h, expected_weekly in cases:
+            with self.subTest(expected_5h=expected_5h, expected_weekly=expected_weekly):
+                provider = self._make_provider()
+                with patch("gradus.providers._base._http_json", return_value=payload):
+                    snap = fetch_provider_snapshot("Codex", provider, debug=False)
+                self.assertTrue(snap.ok)
+                assert snap.data is not None
+                self.assertEqual(snap.data["five_hour_percent_left"], expected_5h)
+                self.assertEqual(snap.data["weekly_percent_left"], expected_weekly)

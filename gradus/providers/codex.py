@@ -26,6 +26,7 @@ class CodexHttpProvider:
     _AUTH_PATH = Path.home() / ".codex" / "auth.json"
     _REFRESH_URL = "https://auth.openai.com/oauth/token"
     _CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+    _AUTH_UNAVAILABLE_ERROR = "Codex session unavailable: run `codex` to sign in"
 
     def __init__(self) -> None:
         self._access_token: str = ""
@@ -35,22 +36,32 @@ class CodexHttpProvider:
     def _acquire(self) -> None:
         if self._access_token:
             return
-        if not self._AUTH_PATH.exists():
-            raise FileNotFoundError(f"Codex auth not found: {self._AUTH_PATH}")
+        try:
+            exists = self._AUTH_PATH.exists()
+        except OSError as exc:
+            raise ProbeFailure(self._AUTH_UNAVAILABLE_ERROR, "") from exc
+        if not exists:
+            raise ProbeFailure(self._AUTH_UNAVAILABLE_ERROR, "")
         self._load_creds()
 
     def _load_creds(self) -> None:
         try:
             data = json.loads(self._AUTH_PATH.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
-            raise FileNotFoundError(f"Failed to read Codex auth: {exc}") from exc
-        tokens = data.get("tokens") or {}
-        self._access_token = tokens.get("access_token", "")
-        self._refresh_token = tokens.get("refresh_token", "")
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ProbeFailure(self._AUTH_UNAVAILABLE_ERROR, "") from exc
+        if not isinstance(data, dict):
+            raise ProbeFailure(self._AUTH_UNAVAILABLE_ERROR, "")
+        tokens = data.get("tokens")
+        if not isinstance(tokens, dict):
+            tokens = {}
+        access_token = tokens.get("access_token")
+        self._access_token = access_token.strip() if isinstance(access_token, str) else ""
+        refresh_token = tokens.get("refresh_token")
+        self._refresh_token = refresh_token if isinstance(refresh_token, str) else ""
         account_id = tokens.get("account_id")
         self._account_id = account_id.strip() if isinstance(account_id, str) else ""
         if not self._access_token:
-            raise FileNotFoundError("Codex auth.json missing tokens.access_token")
+            raise ProbeFailure(self._AUTH_UNAVAILABLE_ERROR, "")
 
     def _request_usage(self) -> dict[str, Any]:
         headers = {
@@ -92,7 +103,7 @@ class CodexHttpProvider:
             if "refresh_token_invalidated" in (exc.raw_text or ""):
                 raise ProbeFailure(
                     "Codex session expired: run `codex` to re-authenticate",
-                    exc.raw_text,
+                    "",
                 ) from exc
             raise
         new_access = resp.get("access_token")
@@ -134,29 +145,30 @@ class CodexHttpProvider:
                     payload = self._request_usage()
                 except ProbeFailure as retry_exc:
                     if "HTTP 401" in str(retry_exc):
-                        raise ProbeFailure(str(expired), str(retry_exc)) from retry_exc
+                        raise ProbeFailure(str(expired), "") from retry_exc
                     raise
             else:
                 old_token = self._access_token
                 try:
                     self._load_creds()
-                except FileNotFoundError:
-                    raise ProbeFailure(str(expired), str(exc)) from exc
+                except (FileNotFoundError, ProbeFailure):
+                    raise ProbeFailure(str(expired), "") from exc
                 if self._access_token == old_token:
-                    raise ProbeFailure(str(expired), str(exc)) from exc
+                    raise ProbeFailure(str(expired), "") from exc
                 try:
                     payload = self._request_usage()
                 except ProbeFailure as retry_exc:
                     if "HTTP 401" in str(retry_exc):
-                        raise ProbeFailure(str(expired), str(retry_exc)) from retry_exc
+                        raise ProbeFailure(str(expired), "") from retry_exc
                     raise
+
+        if not isinstance(payload, dict):
+            raise ProbeFailure("Codex usage response has no recognizable usage", "")
 
         # The final successful response alone supplies the in-memory candidate.
         # Neither a paid-credit balance nor a failed response may supply it.
-        user_id = payload.get("user_id") if isinstance(payload, dict) else None
-        reset_credits = (
-            payload.get("rate_limit_reset_credits") if isinstance(payload, dict) else None
-        )
+        user_id = payload.get("user_id")
+        reset_credits = payload.get("rate_limit_reset_credits")
         count = (
             bounded_count(reset_credits.get("available_count"))
             if isinstance(reset_credits, dict)
@@ -179,7 +191,9 @@ class CodexHttpProvider:
         weekly_reset: str | None = None
         credits: float | None = None
 
-        rate_limit = payload.get("rate_limit") or {}
+        rate_limit = payload.get("rate_limit")
+        if not isinstance(rate_limit, dict):
+            rate_limit = {}
         five_hour_win, weekly_win = _classify_codex_windows(
             [rate_limit.get("primary_window"), rate_limit.get("secondary_window")]
         )
@@ -200,7 +214,7 @@ class CodexHttpProvider:
                 except (TypeError, ValueError):
                     pass
 
-        return CodexStatus(
+        status = CodexStatus(
             five_hour_percent_left=five_hour_percent_left,
             weekly_percent_left=weekly_percent_left,
             five_hour_reset=five_hour_reset,
@@ -225,6 +239,9 @@ class CodexHttpProvider:
                 if instant is not None
             },
         )
+        if status.five_hour_percent_left is None and status.weekly_percent_left is None:
+            raise ProbeFailure("Codex usage response has no recognizable usage", "")
+        return status
 
     def close(self) -> None:
         pass
