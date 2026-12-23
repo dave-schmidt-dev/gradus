@@ -84,6 +84,23 @@ struct BackgroundAgentBridgeOutcomeTests {
         }
     }
 
+    @Test func theMenuStaysQuietDuringARoutineRefresh() {
+        let refreshing = BackgroundAgentState.refreshing(status(.producerWaiting))
+        func shows(_ state: BackgroundAgentState, ageSeconds: TimeInterval?) -> Bool {
+            MenuContentView.showsAgentStatus(
+                state,
+                snapshotUpdatedAt: ageSeconds.map { agentFixedNow.addingTimeInterval(-$0) },
+                now: agentFixedNow
+            )
+        }
+
+        #expect(!shows(refreshing, ageSeconds: 120))
+        #expect(shows(refreshing, ageSeconds: BackgroundAgentStatusResolver.staleAfter + 1))
+        #expect(shows(refreshing, ageSeconds: nil))
+        #expect(shows(.fullDiskAccessDenied, ageSeconds: 120))
+        #expect(!shows(.running(lastRefresh: agentFixedNow), ageSeconds: 120))
+    }
+
     @Test func theMenuOffersAFixOnlyWhenSettingsHasAButton() {
         #expect(MenuContentView.settingsLinkLabel(.fullDiskAccessDenied) == "Fix in Settings…")
         #expect(MenuContentView.settingsLinkLabel(.notRegistered) == "Fix in Settings…")

@@ -35,6 +35,7 @@ Planned as 1.11.0.
 - The terminal History tab is rebuilt. Every usage window appears at once on a shared timeline (7 days, 3 days or 24 hours) with its current level, low point and time spent at 0%, above a large chart of the selected window with its even-pace line and refills. Arrow keys choose the window and move through time, `z` zooms and `n` returns to now.
 - The terminal header shows how old the usage data is instead of counting down to a refresh the terminal does not run. A failed manual refresh now says so and no longer closes the app.
 - The terminal History tab reopens on the last window and zoom you used.
+- The Mac menu no longer shows "Collecting provider usage…" during routine refreshes. It appears only when the data is missing or out of date.
 - Qualified the local validation pins on macOS 27.3.
 - The Mac menu-bar app now sends usage-warning notifications, once per warning episode and remembered across relaunch and reboot, with a "Usage warnings" toggle in Settings. They no longer depend on the TUI being open, and the TUI is now display-only, so opening it no longer re-sends alerts for providers already running low.
 

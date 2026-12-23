@@ -172,7 +172,7 @@ struct MenuContentView: View {
     @ViewBuilder
     private var backgroundAgentStatus: some View {
         let state = viewModel.backgroundAgentState
-        if !state.claimsCurrentData {
+        if Self.showsAgentStatus(state, snapshotUpdatedAt: viewModel.updatedAtDate) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(state.headline)
                     .foregroundStyle(SignalColor.forLevel(.orange))
@@ -190,6 +190,20 @@ struct MenuContentView: View {
             .font(.caption)
             .accessibilityIdentifier("menu-agent-status")
         }
+    }
+
+    /// A routine refresh over current data is not a problem, so the menu stays
+    /// quiet about it and Settings shows the progress. With no current data the
+    /// refresh is what the user is waiting for, so the menu does show it.
+    static func showsAgentStatus(
+        _ state: BackgroundAgentState,
+        snapshotUpdatedAt: Date?,
+        now: Date = Date()
+    ) -> Bool {
+        if case .refreshing = state, let snapshotUpdatedAt {
+            return now.timeIntervalSince(snapshotUpdatedAt) > BackgroundAgentStatusResolver.staleAfter
+        }
+        return !state.claimsCurrentData
     }
 
     static func settingsLinkLabel(_ state: BackgroundAgentState) -> String? {
