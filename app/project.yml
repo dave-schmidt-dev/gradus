@@ -150,7 +150,7 @@ targets:
         # from the coupled 1.8.1 train. Mac
         # builds carry a semantic marketing version like iOS; the build number
         # distinguishes successive local installs of that patch release.
-        CURRENT_PROJECT_VERSION: "18"
+        CURRENT_PROJECT_VERSION: "19"
         # The explicit plist below is generated from this properties block;
         # XcodeGen overwrites the physical file on every `generate`.
         # Without this the target compiles no app icon at all -- and does so
